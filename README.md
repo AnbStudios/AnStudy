@@ -1,0 +1,252 @@
+# AnStudy
+
+**English** | [简体中文](./README.zh-CN.md)
+
+A self-hosted study forum with AI built in.
+
+Built with **Python stdlib + vanilla JavaScript**. No framework, no build step, no external database.
+
+Currently in **Beta**.
+
+---
+
+## Table of Contents
+
+- [Tech Stack](#tech-stack)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [Security](#security)
+- [Testing](#testing)
+- [Status](#status)
+- [Known Limitations](#known-limitations)
+- [License](#license)
+- [Author](#author)
+- [Credits](#credits)
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Backend | Python 3 standard library (`http.server`) |
+| Frontend | HTML / CSS / vanilla JavaScript (single-file SPA) |
+| Database | SQLite (WAL mode) |
+| AI | Zhipu GLM (cloud) or Ollama + DeepSeek (local) |
+| Math rendering | KaTeX (vendored locally, no CDN) |
+| Reverse proxy | frp (optional, for public access) |
+
+Zero runtime dependencies. Everything ships in the repo — KaTeX assets are vendored, the Markdown renderer is hand-written, and the HTTP server is `http.server`.
+
+---
+
+## Features
+
+### Forum
+
+| Feature | Detail |
+|---------|--------|
+| Posts & replies | Title, body, category, up to 6 tags, threaded replies |
+| Categories | 24 across general, sciences and humanities |
+| Search | Full-text over title, body, tags and author, plus category/tag/author filters and 3 sort modes |
+| Images | Up to 9 per post, 5 MB each. Paste, drag-drop, or pick. Type detected from file header |
+| Video | One per post, up to 80 MB, streamed upload with real progress |
+| Attachments | Up to 6 files, 25 MB each. Text files are extracted and fed to the AI tools |
+| Markdown | Headings, bold, lists, tables, quotes, links — hand-written renderer, XSS-safe by escaping first |
+| LaTeX | Inline `$…$` and block `$$…$$` via locally vendored KaTeX |
+| Syntax highlighting | JS, Python, C, Go, Rust, SQL, with a copy button on every block |
+| Code sandbox | `html` / `js` blocks get a **Run** button that renders in an isolated iframe |
+
+### AI
+
+| Feature | Detail |
+|---------|--------|
+| AI365 chat | Multi-turn, streaming (tokens appear as they arrive), history persisted |
+| Article summary | Cached per post, invalidated by content fingerprint |
+| Study tools | Quiz, flashcards, keywords, related posts, translate — one click from any post |
+| Study planner | 1–100 days, generated in 7-day chunks, optional web search |
+| Mistake analysis | Classifies *why* an answer was wrong, names the knowledge gap, suggests practice |
+| Concept comparison | Multi-dimension table with summary and mnemonic |
+| Writing polish | Fixes wording while preserving meaning and tone |
+| Forum Q&A (RAG) | Answers using your own community's posts, with citations |
+| Engine choice | Per-user switch between GLM cloud and local DeepSeek; auto-fallback if one is down |
+
+### Community
+
+| Feature | Detail |
+|---------|--------|
+| @mentions | Type `@name` or `@handle`; the mentioned user gets an in-app inbox notification |
+| Reply voting | Up/down votes per reply, one vote per user, switchable |
+| Daily check-in | Points with streak bonus (5 base + 2/day, capped at 5 days) |
+| Bounty points | Post a task with a point reward; reward transfers on delivery |
+| User handles | Telegram-style `@handle`, case-sensitive, immutable after registration |
+
+### UX
+
+| Feature | Detail |
+|---------|--------|
+| Liquid glass | Frosted glass with real `backdrop-filter`, tuned for performance |
+| Themes | Light / dark / follow-system |
+| Layouts | Three responsive tiers (desktop / tablet / phone) |
+| Accessibility | Keyboard shortcuts, focus rings, `prefers-reduced-motion` support |
+| Reading | Progress bar, back-to-top, image viewer |
+| iOS 26 | Capability-detected enhanced glass on Safari 26 |
+
+### Keyboard Shortcuts
+
+| Key | Action |
+|-----|--------|
+| `/` | Focus the search box |
+| `j` / `k` | Next / previous post |
+| `Enter` | Open the selected post |
+| `g` `h` | Go home |
+| `Esc` | Close modal / cancel search |
+| `?` | Show shortcut help |
+
+---
+
+## Architecture
+
+Single process, six layers:
+
+| Layer | Files | Responsibility |
+|-------|-------|----------------|
+| HTTP | `serve.py` | Routing, gzip, ETag/304, static whitelist, uploads, SSE |
+| Domain | `forum.py`, `accounts.py`, `attachments.py` | Posts, users, file handling |
+| Data | `db.py` | SQLite access, migrations, transactions |
+| AI | `ai_summary.py`, `ai_tools.py`, `ai_tutor.py`, `ai365.py`, `rag.py` | Model calls, tools, chat, retrieval |
+| Safety | `ai_guard.py`, `content_policy.py` | Word filter, AI review, structural checks |
+| Support | `web_search.py`, `colorlog.py`, `launch.py` | Web search, colored logs, launcher |
+
+```
+xxwz/
+├── forum.html          SPA (all views, styles, and client logic)
+├── serve.py            HTTP server and routing
+├── db.py               SQLite data layer
+├── forum.py            Post and reply domain logic
+├── accounts.py         User accounts and auth
+├── ai_*.py             AI features (summary, tools, tutor, planner, RAG)
+├── rag.py              Forum-wide retrieval
+├── web_search.py       360 search integration
+├── attachments.py      Upload validation and storage
+├── assets/             Brand icons
+├── vendor/katex/       KaTeX (JS + CSS + 20 woff2 fonts)
+├── data/               SQLite database          (git-ignored)
+├── uploads/            User media               (git-ignored)
+├── ai_config.json      AI keys                  (git-ignored)
+└── selftest_*.py       31 test suites
+```
+
+---
+
+## Quick Start
+
+**Requirements:** Python 3.9+ on Windows (Linux/macOS work for the server; the launcher scripts are Windows-only).
+
+```bat
+:: Double-click 启动论坛.bat, or from a terminal:
+python launch.py
+```
+
+The server starts on **port 8921** and prints the URL. It does **not** open a browser automatically.
+
+| What | Where |
+|------|-------|
+| Forum | http://127.0.0.1:8921/forum.html |
+| First admin | See `admins.json` (git-ignored) — create it before first run |
+
+If something else already holds port 8921, the launcher detects it and refuses to start rather than fighting for the port.
+
+---
+
+## Configuration
+
+AI settings live in `ai_config.json` **next to the project folder** (one level up, so it is never committed). Copy the example:
+
+```bat
+copy ai_config.example.json ..\ai_config.json
+```
+
+| Key | Meaning |
+|-----|---------|
+| `enabled` | Master switch for all AI features |
+| `default_provider` | `glm` (cloud) or `deepseek` (local Ollama) |
+| `api_key` | Zhipu API key, required for the cloud engine |
+| `models` | Model fallback list, tried in order |
+| `local_url` / `local_model` | Ollama endpoint and model name |
+| `local_fallback` | Auto-switch to the other engine when one is unreachable |
+
+The API key is **never** sent to the browser — the admin panel only receives a masked hint like `abcd****wxyz`.
+
+---
+
+## Security
+
+| Concern | Mitigation |
+|---------|-----------|
+| Source leakage | Static file serving uses an extension allowlist and never falls back to the parent handler, so `.py` / `.json` / `.db` cannot be fetched |
+| XSS in content | The Markdown renderer escapes **first**, then parses — so there is no bare HTML to sanitize |
+| Stored XSS via uploads | Files are always served as `Content-Disposition: attachment`, so uploaded HTML never executes |
+| XSS via code sandbox | `iframe sandbox="allow-scripts allow-modals"` — **never** `allow-same-origin` |
+| Path traversal | `realpath` containment check plus extension whitelist on every static request |
+| SSRF | Web search only requests one fixed host; there is no "fetch this URL" function |
+| Prompt injection | Web search results are labelled untrusted and the model is told not to follow instructions found in them |
+| Credential exposure | API keys are masked before ever leaving the server |
+
+---
+
+## Testing
+
+31 test suites, roughly 1,300 checks:
+
+```bat
+python selftest.py               :: core
+python selftest_stream.py        :: streaming chat
+python selftest_web.py           :: web search safety
+python selftest_grade.py         :: study planner grade matching
+python cleanup_test_data.py --apply   :: remove test accounts (dry-run by default)
+```
+
+Most suites start or use a running server on `http://127.0.0.1:8921`. Point them elsewhere with the `ASS_BASE` environment variable.
+
+---
+
+## Status
+
+> **Beta (public test)** — actively developed. Features may change and bugs may exist.
+
+---
+
+## Known Limitations
+
+- **Windows-first tooling** — launcher scripts target Windows; the server itself is portable
+- **Single process, single port** — no TLS, no clustering built in
+- **Local AI needs Ollama** — the local engine requires Ollama running with the configured model pulled
+- **One search provider** — web search uses a single public search page
+- **Keyword retrieval, not vectors** — forum Q&A uses weighted token matching; good for thousands of posts, not millions
+- **No installer or container** — installation is "have Python, run the launcher"
+
+---
+
+## License
+
+[GNU AGPL-3.0](./LICENSE)
+
+AGPL rather than a permissive license on purpose: if you run a modified AnStudy as a public service, you have to publish your changes.
+
+---
+
+## Author
+
+**AnxueP** (AxP Studio)
+
+---
+
+## Credits
+
+- Math rendering by [KaTeX](https://github.com/KaTeX/KaTeX) (MIT), vendored for offline use.
+- AI by [Zhipu GLM](https://open.bigmodel.cn/) and [DeepSeek](https://www.deepseek.com/) via [Ollama](https://ollama.com/).
+- Web search results come from public search pages.
+- Thanks to everyone who tested the forum and reported issues.

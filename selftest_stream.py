@@ -1,0 +1,260 @@
+# -*- coding: utf-8 -*-
+r"""
+流式输出回归
+
+覆盖：
+  A. 后端流式接口能拿到 SSE 事件
+  B. 事件格式正确（Content-Type / 不压缩 / X-Accel-Buffering）
+  C. 是渐进到达的，不是一次性到
+  D. 落库正确（完成后才有记录）
+  E. Markdown 列表解析修复
+"""
+import io
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+sys.path.insert(0, r"D:\dsh\xxwz")
+import colorlog as _cl
+_cl.install()
+
+import colorlog as cl   # noqa: E402
+
+BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
+ROOT = r"D:\dsh\xxwz"
+FAILS = []
+
+HTML = io.open(os.path.join(ROOT, "forum.html"), encoding="utf-8").read()
+SERVE = io.open(os.path.join(ROOT, "serve.py"), encoding="utf-8").read()
+AIS = io.open(os.path.join(ROOT, "ai_summary.py"), encoding="utf-8").read()
+TUTOR = io.open(os.path.join(ROOT, "ai_tutor.py"), encoding="utf-8").read()
+
+
+def check(name, cond, extra=""):
+    line = ("PASS " if cond else "FAIL ") + name + (("  " + str(extra)) if not cond else "")
+    print(cl.ok(line) if cond else cl.err(line))
+    if not cond:
+        FAILS.append(name)
+
+
+def call(method, path, body=None, token=None, timeout=60):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8"))
+        except Exception:
+            return e.code, {}
+    except Exception as e:
+        return 0, {"error": str(e)}
+
+
+# ============================================================ A. 代码层面
+print("--- A. 实现检查 ---")
+check("ai_summary 有 ask_msgs_stream", "def ask_msgs_stream(" in AIS)
+check("有 _stream_glm", "def _stream_glm(" in AIS)
+check("有 _stream_local", "def _stream_local(" in AIS)
+check("GLM 流式用 stream:True", '"stream": True' in AIS)
+check("Ollama 流式用 NDJSON", '"stream": True,' in AIS)
+check("serve.py 有 /api/chat/stream", '"/api/chat/stream"' in SERVE)
+check("响应头是 text/event-stream", "text/event-stream" in SERVE)
+check("设了 X-Accel-Buffering", "X-Accel-Buffering" in SERVE)
+check("有 no-transform（防压缩缓冲）", "no-transform" in SERVE)
+check("每次写都 flush", "self.wfile.flush()" in SERVE)
+check("tutor 抽出 build_messages", "def build_messages(" in TUTOR)
+check("流式和非流式共用参数",
+      "MAX_TOKENS" in TUTOR and "TEMPERATURE" in TUTOR)
+
+# 前端
+check("前端用 /api/chat/stream", "api/chat/stream" in HTML)
+check("前端用 getReader 读流", "getReader" in HTML)
+check("用 requestAnimationFrame 合并渲染", "requestAnimationFrame" in HTML)
+check("按 SSE 空行切事件", "indexOf('\\n\\n')" in HTML)
+check("气泡有 .md-body 容器", "md-body').classList" not in HTML and
+      '"md-body"' in HTML)
+
+# ---- 连接管理：SSE 必须声明 Connection: close
+#
+# 没有 Content-Length 也没有 chunked 的响应，
+# HTTP/1.1 只能靠「连接关闭」界定结束。
+# 之前写 keep-alive —— 浏览器不知道流什么时候完，
+# reader.read() 永远不返回 done，前端外层循环挂死，
+# 按钮停在"发送中"，第二次就发不出去。
+check("SSE 用 Connection: close", 'send_header("Connection", "close")' in SERVE)
+check("SSE 不用 keep-alive",
+      'send_header("Connection", "keep-alive")' not in SERVE)
+check("SSE 设置 close_connection",
+      "self.close_connection = True" in SERVE)
+check("SSE 说明为什么用 close",
+      "只能靠「连接关闭」" in SERVE or "靠「连接关闭」" in SERVE)
+
+# ---- 前端：流读取必须能正确退出
+check("前端有 finished 标志", "let finished = false" in HTML)
+check("done 后主动 cancel", "finished = true" in HTML and
+      "reader.cancel()" in HTML)
+check("外层循环检查 finished",
+      "while (!finished)" in HTML or "while(!finished)" in HTML)
+check("有读流超时保护", "90000" in HTML)
+check("finally 里清 sending", "chat.sending = false;" in HTML)
+check("finally 里恢复按钮", "$('btnChatSend').disabled = false;" in HTML)
+
+# ============================================================ B. Markdown 列表
+print("\n--- B. Markdown 列表 ---")
+# 列表项之间有空行时，不应被切成多个列表
+check("空行时向前看", "下一个非空行还是同类列表项" in HTML)
+check("closeLists 不重复补 </li>", "不能再补 </li>" in HTML or "不能再补" in HTML)
+
+# 用 node 实测渲染（如果可用）
+import subprocess
+NODE = r"C:\Program Files\nodejs\node.exe"
+if os.path.isfile(NODE):
+    src_i = HTML.find("const MD_KEYWORDS")
+    src_j = HTML.find("  // ---------------------------------------------------------------- 附件")
+    md_src = HTML[src_i:src_j]
+    tmp = os.path.join(os.environ.get("TEMP", "."), "_md_check.js")
+    with io.open(tmp, "w", encoding="utf-8") as f:
+        f.write("const src = " + json.dumps(md_src) + ";\n"
+                "const {renderMarkdown} = new Function('toast', src + "
+                "'; return {renderMarkdown};')(function(){});\n"
+                "const cases = [\n"
+                "  ['1. a\\n\\n2. b\\n\\n3. c', 1, 3],\n"
+                "  ['- a\\n\\n- b', 1, 2],\n"
+                "  ['1. a\\n2. b', 1, 2],\n"
+                "  ['1. a\\n2. b\\n\\n正文\\n\\n1. c', 2, 3],\n"
+                "];\n"
+                "let bad = 0;\n"
+                "for (const [md, wantLists, wantItems] of cases) {\n"
+                "  const out = renderMarkdown(md);\n"
+                "  const lists = (out.match(/<ol /g) || []).length + (out.match(/<ul /g) || []).length;\n"
+                "  const items = (out.match(/<li>/g) || []).length;\n"
+                "  const extraClose = (out.match(/<\\/li>/g) || []).length - items;\n"
+                "  if (lists !== wantLists || items !== wantItems || extraClose !== 0) {\n"
+                "    bad++;\n"
+                "    console.log('BAD', JSON.stringify(md), 'lists=' + lists, 'items=' + items, 'extra=' + extraClose);\n"
+                "  }\n"
+                "}\n"
+                "console.log('RESULT:' + bad);\n")
+    try:
+        out = subprocess.run([NODE, tmp], capture_output=True, text=True,
+                             timeout=60).stdout
+        m = [ln for ln in out.splitlines() if ln.startswith("RESULT:")]
+        bad = int(m[0].split(":")[1]) if m else -1
+        check("列表渲染 4 个用例全对", bad == 0, out[:300])
+    except Exception as e:
+        check("列表渲染测试", False, str(e)[:100])
+else:
+    print("     [i] 没找到 node，跳过渲染实测")
+
+# ============================================================ C. 流式接口实测
+print("\n--- C. 流式接口 ---")
+S = uuid.uuid4().hex[:6]
+NAME = "st_" + S
+st, reg = call("POST", "/api/auth/register",
+               {"name": NAME, "password": "pw123456",
+                "email": NAME + "@e.com", "handle": "st" + S})
+TOK = reg.get("token")
+
+if not TOK:
+    print("     [i] 注册失败，跳过接口实测:", reg)
+else:
+    check("注册测试账号", bool(TOK))
+
+    st_h, hh = call("GET", "/api/ai/status", token=TOK)
+    ready = any(p.get("id") == "glm" and p.get("available")
+                for p in (hh.get("providers") or []))
+    if not ready:
+        print("     [i] AI 未就绪，跳过流式实测")
+    else:
+        body = json.dumps({"message": "用三句话讲讲什么是导数"}).encode("utf-8")
+        req = urllib.request.Request(BASE + "/api/chat/stream", data=body,
+                                     method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Authorization", "Bearer " + TOK)
+
+        t0 = time.time()
+        first_at = None
+        arrival_times = []
+        text = ""
+        last = {}
+        headers = {}
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                headers = dict(r.headers)
+                buf = ""
+                for raw in r:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        obj = json.loads(line[5:].strip())
+                    except Exception:
+                        continue
+                    if obj.get("t"):
+                        if first_at is None:
+                            first_at = time.time() - t0
+                        arrival_times.append(time.time() - t0)
+                        text += obj["t"]
+                    if obj.get("done"):
+                        last = obj
+                        break
+        except Exception as e:
+            print("     请求异常:", str(e)[:80])
+
+        check("响应是 event-stream",
+              "text/event-stream" in (headers.get("Content-Type") or ""),
+              headers.get("Content-Type"))
+        check("没有 gzip 压缩",
+              not headers.get("Content-Encoding"), headers.get("Content-Encoding"))
+        check("有 X-Accel-Buffering: no",
+              (headers.get("X-Accel-Buffering") or "").lower() == "no",
+              headers.get("X-Accel-Buffering"))
+        check("收到内容", len(text) > 20, len(text))
+        check("收到 done 事件", bool(last.get("done")), last)
+        if last:
+            check("done 里的 reply 与拼接一致",
+                  last.get("reply") == text.strip(), last.get("reply", "")[:60])
+            check("done 带 sessionId", bool(last.get("sessionId")), last)
+
+        # 渐进性：多个片段在不同时刻到达
+        if len(arrival_times) >= 3:
+            spread = arrival_times[-1] - arrival_times[0]
+            check("片段是渐进到达的", spread > 0.05 and len(arrival_times) > 5,
+                  {"n": len(arrival_times), "spread": round(spread, 3)})
+            check("首字延迟 < 3 秒", (first_at or 99) < 3.0, round(first_at or 99, 2))
+            print("      片段数 %d，首字 %.2fs，总 %.2fs"
+                  % (len(arrival_times), first_at or 0, time.time() - t0))
+        else:
+            check("片段是渐进到达的", False, len(arrival_times))
+
+        # 落库
+        time.sleep(0.4)
+        st_s, ss = call("GET", "/api/chat/sessions", token=TOK)
+        check("对话已落库", len(ss.get("sessions") or []) >= 1, ss)
+
+    # 参数校验
+    st_e, e = call("POST", "/api/chat/stream", {"message": ""}, TOK)
+    check("空消息被拒", not e.get("ok"), e)
+    st_e2, e2 = call("POST", "/api/chat/stream", {"message": "x" * 5000}, TOK)
+    check("超长消息被拒", not e2.get("ok"), e2)
+
+    # 清理
+    import accounts as acct
+    users = acct.load_users()
+    for uid, u in list(users.items()):
+        if u.get("name") == NAME:
+            users.pop(uid)
+    acct.save_users(users)
+
+print()
+print(cl.ok("FAILED: 0") if not FAILS else cl.err("FAILED: %d" % len(FAILS)))
+sys.exit(1 if FAILS else 0)

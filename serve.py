@@ -1,0 +1,2408 @@
+# -*- coding: utf-8 -*-
+r"""
+AnStudy - 学习论坛服务端
+
+账号系统沿用 <根>\data\users.json 统一账号库：
+  - 登录：用户名 / 邮箱 / 手机号 + 密码
+  - 注册：用户名 + 密码 + 邮箱或手机号（一个输入框自动识别 11 位手机号）
+  - 找回密码：mail_config.json 配好 SMTP 就发邮件；未配置时接口返回重置码
+  - 「保持登录」由前端写 localStorage / sessionStorage
+
+目录
+----
+    <根>\
+      \xxwz\serve.py         ← 本文件
+      \xxwz\forum.html       前端
+      \xxwz\data\            帖子 / 留言
+      \data\users.json       账号库（与其它 dsh 服务共用）
+
+用法
+----
+    python <根>\xxwz\serve.py
+    端口固定 8921（frp 内网穿透指向这里，改端口会让外网访问失效）。
+    端口被占用时直接报错退出，不会自动换端口。
+    --port N 可临时改用别的端口（仅限本机调试，别对着 frp 用）。
+    控制台输入 stop 退出。
+"""
+import base64
+import http.server
+import gzip
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import forum as fm                # noqa: E402
+import content_policy as cp       # noqa: E402
+import accounts as acct           # noqa: E402
+import ai_summary as ai           # noqa: E402
+import ai_guard as guard          # noqa: E402
+import ai_tutor as tutor          # noqa: E402
+import ai_tools                   # noqa: E402
+import attachments as att         # noqa: E402
+import ai365                      # noqa: E402
+import rag                        # noqa: E402
+import colorlog as cl             # noqa: E402
+
+
+def cfg_key_override(body):
+    """测试用的临时 key，正式环境永远返回 None（用配置文件里的）"""
+    return None
+import db as db_mod               # noqa: E402
+
+WEB_DIR = HERE
+# 固定端口：frp 的本地端口指向这里，不要改
+FIXED_PORT = 8921
+MAX_BODY = 12 * 1024 * 1024     # JSON 请求上限（图片走 base64）
+UPLOAD_DIR = os.path.join(WEB_DIR, "uploads")
+MAX_UPLOAD = 5 * 1024 * 1024    # 单张图片上限
+THUMB_MAX = 1600                # 落盘最长边
+
+# 视频：走原生二进制流上传（base64 会把体积撑大 33%，80MB 的视频传不动）
+VIDEO_DIR = os.path.join(WEB_DIR, "uploads")
+MAX_VIDEO = 80 * 1024 * 1024    # 单个视频上限
+
+HOME = "forum.html"
+
+
+# 彩色控制台：让所有 print 按内容自动上色
+cl.install()
+
+
+def ensure_upload_dir():
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    # 清掉上次异常退出留下的 .attach-* 临时文件
+    n = att.sweep_temp(UPLOAD_DIR)
+    if n:
+        print("   [upload] 清理了 %d 个残留临时文件" % n, flush=True)
+
+
+IMAGE_MAGIC = [
+    (b"\xff\xd8\xff", "jpg"),
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"GIF87a", "gif"),
+    (b"GIF89a", "gif"),
+]
+
+
+def sniff_image(raw):
+    """根据文件头判断图片类型，不信任前端给的 Content-Type"""
+    for magic, ext in IMAGE_MAGIC:
+        if raw.startswith(magic):
+            return ext
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+# MP4 / MOV 的 ftyp box 在偏移 4 处；WebM 开头是 EBML；OGG 是 OggS
+_MP4_BRANDS = (b"isom", b"iso2", b"iso5", b"mp41", b"mp42", b"avc1", b"dash",
+               b"M4V ", b"qt  ", b"mmp4", b"MSNV")
+
+
+def sniff_video(raw):
+    if len(raw) < 16:
+        return None
+    if raw[4:8] == b"ftyp":
+        brand = raw[8:12]
+        if brand in _MP4_BRANDS or brand.startswith(b"3g"):
+            return "mp4"
+        if brand == b"qt  ":
+            return "mov"
+        return "mp4"            # 未知 brand 也当 mp4，浏览器播不了自然会报错
+    if raw[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm"
+    if raw[:4] == b"OggS":
+        return "ogg"
+    return None
+
+
+def save_video_stream(rfile, length):
+    """从请求体流式写入，边写边算大小，超限立即中止。返回 (文件名, 错误)"""
+    if length and length > MAX_VIDEO:
+        return None, "视频超过 80MB"
+    ensure_upload_dir()
+    tmp_path = os.path.join(UPLOAD_DIR, ".incoming-" + secrets.token_hex(8))
+    head = b""
+    written = 0
+    try:
+        with open(tmp_path, "wb") as f:
+            while written < length:
+                # 关键：不能多读。read(n) 会一直阻塞到凑满 n 字节，
+                # 请求体比 n 短时就会卡死到超时。
+                want = min(256 * 1024, length - written)
+                chunk = rfile.read(want)
+                if not chunk:
+                    break
+                if len(head) < 16:
+                    head += chunk[:16 - len(head)]
+                f.write(chunk)
+                written += len(chunk)
+                if written > MAX_VIDEO:
+                    raise ValueError("too big")
+        if written == 0:
+            return None, "空文件"
+        ext = sniff_video(head)
+        if not ext:
+            return None, "只支持 MP4 / WebM / OGG 视频"
+        name = secrets.token_hex(12) + "." + ext
+        os.replace(tmp_path, os.path.join(UPLOAD_DIR, name))
+        return name, None
+    except ValueError:
+        return None, "视频超过 80MB"
+    except Exception as e:
+        return None, "上传失败：%s" % e
+    finally:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
+
+
+def save_image(raw):
+    """校验 + 落盘，返回 (文件名, 错误)"""
+    if not raw:
+        return None, "空文件"
+    if len(raw) > MAX_UPLOAD:
+        return None, "图片超过 5MB"
+    ext = sniff_image(raw)
+    if not ext:
+        return None, "只支持 JPG / PNG / GIF / WebP"
+    name = secrets.token_hex(12) + "." + ext
+    ensure_upload_dir()
+    tmp = os.path.join(UPLOAD_DIR, name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(raw)
+    os.replace(tmp, os.path.join(UPLOAD_DIR, name))
+    return name, None
+
+
+def _attach_text(files, budget=att.AI_TEXT_TOTAL):
+    """
+    把帖子里的文本类附件解出来，拼成给 AI 的额外内容。
+
+    返回 (text, notes)：
+      text  —— 形如 "\n\n--- 附件：笔记.txt ---\n<内容>" 的串
+      notes —— 读不了的文件说明，比如 "paper.pdf：PDF 暂不支持提取文字"
+
+    二进制文件只记一句说明，不把乱码喂给模型。
+    """
+    if not files:
+        return "", []
+    parts, notes = [], []
+    left = budget
+    for f in files[:att.MAX_FILES]:
+        if left <= 0:
+            notes.append("附件太多，后面的没读")
+            break
+        ext = f.get("ext") or ""
+        orig = f.get("orig") or f.get("name") or "附件"
+        if not att.is_text(ext):
+            notes.append("%s：%s" % (orig, att.doc_reader_hint(ext)))
+            continue
+        path = os.path.join(UPLOAD_DIR, f.get("name", ""))
+        ok, txt, note = att.read_text(path, ext, limit=min(att.AI_TEXT_MAX, left))
+        if not ok:
+            notes.append("%s：%s" % (orig, note or "读不了"))
+            continue
+        left -= len(txt)
+        head = "\n\n--- 附件：%s%s ---\n" % (orig, (" " + note) if note else "")
+        parts.append(head + txt)
+    return "".join(parts), notes
+
+
+def _content_fingerprint(title, body):
+    """内容和指纹绑定：内容改了，AI 缓存自动失效。"""
+    blob = ((title or "") + "\x00" + (body or "")).encode("utf-8")
+    return hashlib.md5(blob).hexdigest()[:16]
+
+
+def public_user(u):
+    if not u:
+        return None
+    role = acct.role_of(u.get("name"))
+    return {
+        "id": u.get("id"),
+        "name": u.get("name"),
+        "handle": u.get("handle", ""),
+        "avatar": u.get("avatar", ""),
+        "bio": u.get("bio", ""),
+        "theme": u.get("theme", "auto"),
+        "settings": u.get("settings") or {},
+        "createdAt": u.get("createdAt", 0),
+        "email": u.get("email", ""),
+        "phone": u.get("phone", ""),
+        "admin": bool(role),           # 兼容旧字段
+        "role": role or "",            # 'owner' / 'admin' / ''
+        "isOwner": role == "owner",
+    }
+
+
+# ---------------------------------------------------------------- 后台会话
+# 只凭账号还不够：必须再输入一次站长/管理员密钥，才拿到 adminToken。
+# adminToken 存在内存里，服务重启即失效。
+_ADMIN_TOKENS = {}      # adminToken -> {"uid", "role", "expires"}
+ADMIN_TTL = 8 * 3600
+
+_admin_lock = threading.Lock()
+
+
+def issue_admin_token(uid, role):
+    tok = secrets.token_urlsafe(32)
+    with _admin_lock:
+        _ADMIN_TOKENS[tok] = {"uid": uid, "role": role,
+                              "expires": time.time() + ADMIN_TTL}
+    return tok
+
+
+def resolve_admin(token):
+    """返回 {"uid","role"} 或 None"""
+    if not token:
+        return None
+    with _admin_lock:
+        rec = _ADMIN_TOKENS.get(token)
+        if not rec:
+            return None
+        if rec["expires"] < time.time():
+            _ADMIN_TOKENS.pop(token, None)
+            return None
+        return {"uid": rec["uid"], "role": rec["role"]}
+
+
+# ---------------------------------------------------------------- 积分与特效
+GLOW_COST = 20          # 帖子标题发光要多少积分
+GLOW_HOURS = 24         # 持续多少小时
+
+
+def _today_local():
+    """
+    本地时区的今天（YYYY-MM-DD）。
+
+    不能用 UTC：用户在中国，23:30 签到如果按 UTC 算，
+    会变成「第二天」了，连签就断了。
+    """
+    import datetime as _dt
+    return _dt.datetime.now().strftime("%Y-%m-%d")
+
+
+# ---------------------------------------------------------------- @ 提及解析
+def parse_mentions(text):
+    """
+    从文本里解析 @某人，返回被提到的人名集合（已去掉前导 @）。
+
+    为什么不用简单正则：中文用户名后面可能紧跟标点，
+    也可能是「@张三 和 @李四」这种连续出现。
+    这里的规则是：@ 后面取连续的「字母/数字/下划线/中文」直到遇到非这些字符。
+
+    注意：@ 前面不能是字母数字（避免把邮箱 a@b.com 的 @ 当成提及）。
+    """
+    import re as _re
+    if not text:
+        return set()
+    out = set()
+    for m in _re.finditer(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_\u4e00-\u9fa5]{1,32})", text):
+        name = m.group(1)
+        if name:
+            out.add(name)
+    return out
+
+
+def notify_mentions(text, by_user, post, replyId="", link=""):
+    """
+    解析文本里的 @，给被提到的人发通知。
+
+    by_user: 发起人（自己 @ 自己不发，add_notification 里已处理）
+    post:    帖子记录（用来拿 id / title 做快照）
+    返回被成功通知的人数。
+    """
+    names = parse_mentions(text)
+    if not names:
+        return 0
+    users = acct.load_users()
+    by_name = {}
+    for uid, rec in users.items():
+        nm = (rec.get("name") or "").strip()
+        if nm:
+            by_name[nm.lower()] = (uid, nm)
+        hd = (rec.get("handle") or "").strip().lower()
+        if hd:
+            by_name[hd] = (uid, nm or hd)
+
+    n = 0
+    pid = (post or {}).get("id") or ""
+    ptitle = (post or {}).get("title") or ""
+    who = (by_user or {}).get("name") or "有人"
+    for name in names:
+        hit = by_name.get(name.lower())
+        if not hit:
+            continue
+        uid, _ = hit
+        if uid == (by_user or {}).get("id"):
+            continue
+        db_mod.add_notification(
+            uid, "mention", (by_user or {}).get("id") or "", who,
+            pid, ptitle, replyId,
+            "%s 在「%s」里提到了你" % (who, ptitle[:24] or "帖子"),
+            link or ("#p=" + pid if pid else ""))
+        n += 1
+    return n
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    server_version = "AnStudy/2.0"
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=WEB_DIR, **kw)
+
+    # ---------------------------------------------------------------- plumbing
+    def log_message(self, fmt, *args):
+        try:
+            line = fmt % args
+            # 按 HTTP 状态码上色：2xx 绿 / 4xx 黄 / 5xx 红
+            sys.stdout.write("   " + cl.http_line("[http] ", line) + "\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
+
+    def translate_path(self, path):
+        """
+        兜底：父类 SimpleHTTPRequestHandler 通过这个方法定位文件。
+        任何漏网之鱼走到这里，都只给它一个不存在的路径，
+        防止 serve.py / accounts.py 这类源码被当成静态文件读出去。
+        """
+        rel = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])
+        ext = os.path.splitext(rel)[1].lower()
+        if ext not in self.STATIC_ALLOWED_EXT or ext in (".py", ".pyc", ".db", ".json"):
+            return os.path.join(WEB_DIR, "__denied__")
+        real = os.path.realpath(os.path.join(WEB_DIR, rel.lstrip("/")))
+        root = os.path.realpath(WEB_DIR)
+        if not (real == root or real.startswith(root + os.sep)):
+            return os.path.join(WEB_DIR, "__denied__")
+        return real
+
+    def end_headers(self):
+        # 只在没设置过的时候补一条兜底。
+        # 以前这里无脑 no-store，导致 forum.html 每次刷新都得重新下 186KB。
+        if not getattr(self, "_cache_set", False):
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+        self._cache_set = False
+
+    def _set_cache(self, value):
+        """显式设置 Cache-Control，并标记，避免 end_headers 再补 no-store。"""
+        self.send_header("Cache-Control", value)
+        self._cache_set = True
+
+    # ------------------------------------------------------------ gzip
+    def _accepts_gzip(self):
+        return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+
+    def _send_compressed(self, body, ctype, cache="no-store", extra_headers=None):
+        """
+        发送字节内容。能 gzip 就 gzip。
+        body 必须是 bytes。
+        """
+        self._cache_set = False
+        payload = body
+        use_gzip = False
+        # 太小的不压，压了反而变大
+        if len(body) >= 1024 and self._accepts_gzip():
+            gz = gzip.compress(body, 6)
+            if len(gz) < len(body):
+                payload = gz
+                use_gzip = True
+
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Vary", "Accept-Encoding")
+        self._set_cache(cache)
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(payload)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        # 大 JSON 走 gzip；小的没必要
+        if code == 200 and len(body) >= 1024 and self._accepts_gzip():
+            gz = gzip.compress(body, 6)
+            if len(gz) < len(body):
+                self._cache_set = False
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Content-Encoding", "gzip")
+                self._set_cache("no-store")
+                self.send_header("Content-Length", str(len(gz)))
+                self.end_headers()
+                try:
+                    self.wfile.write(gz)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except Exception:
+            pass
+
+    def _ok(self, **kw):
+        kw.setdefault("ok", True)
+        return self._json(kw)
+
+    def _err(self, msg, code=400):
+        return self._json({"ok": False, "error": msg}, code)
+
+    def _body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > MAX_BODY:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(n).decode("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _query(self):
+        if "?" not in self.path:
+            return {}
+        qs = urllib.parse.urlparse(self.path).query
+        return {k: v[0] for k, v in urllib.parse.parse_qs(qs).items()}
+
+    def _token(self):
+        h = self.headers.get("Authorization") or ""
+        if h.lower().startswith("bearer "):
+            return h[7:].strip()
+        return self._query().get("token") or ""
+
+    def _user(self):
+        try:
+            return acct.resolve_token(self._token())
+        except Exception:
+            return None
+
+    def _admin_token(self):
+        h = self.headers.get("X-Admin-Token") or ""
+        return h.strip() or self._query().get("adminToken") or ""
+
+    def _require_admin(self):
+        """后台鉴权：账号有效 + adminToken 有效"""
+        u = self._user()
+        a = resolve_admin(self._admin_token())
+        if not u:
+            self._err("请先登录", 401)
+            return None
+        if not a:
+            self._err("后台未解锁，请先输入密钥", 401)
+            return None
+        return {"uid": u["id"], "name": u["name"], "role": a["role"]}
+
+    def _require_user_json(self):
+        """GET 请求里的登录校验：返回 401 JSON 而不是 None"""
+        u = self._user()
+        if not u:
+            self._err("请先登录", 401)
+            return None
+        return u
+
+    def _ai_provider(self, u):
+        """
+        取这个用户选的 AI 后端。
+
+        优先级：用户偏好 > 全局默认。
+        用户没选过就返回空串，让 ai_summary 自己走 default_provider。
+        """
+        if not u:
+            return ""
+        return ((u.get("settings") or {}).get("ai_provider") or "").strip()
+
+    def _ai_ready(self, u):
+        """
+        这个用户当前能不能用 AI。返回 (ok, 错误文案)。
+        """
+        provider = self._ai_provider(u) or (
+            ai.load_config().get("default_provider") or "glm")
+        if ai.is_configured(provider):
+            return True, ""
+        if provider == "deepseek":
+            return False, ("本地 AI 不可用：Ollama 没启动，或者模型没装。可以先切到「GLM 云端」继续用。")
+        return False, "还没有配置智谱 API Key，请站长在后台「AI 设置」里填写"
+
+    def _need_user(self):
+        u = self._user()
+        if not u:
+            self._err("请先登录", 401)
+            return None
+        return u
+
+    # ---------------------------------------------------------------- routing
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            # 附件下载必须**排在 /api/ 前面** —— 否则会被 _api_get 接走返回 404，
+            # 因为 _api_get 里没有 /api/file/ 这条路由。
+            if path.startswith("/api/file/"):
+                # 附件下载：一律强制下载，浏览器永远不执行
+                fn = path[len("/api/file/"):]
+                if not att.SAVED_NAME_RE.match(fn):
+                    return self._err("not found", 404)
+                real = os.path.join(UPLOAD_DIR, fn)
+                if not os.path.isfile(real):
+                    return self._err("文件不存在", 404)
+                # 从库里找原始文件名（找不到就用存储名）
+                orig = fn
+                try:
+                    row = db_mod._connect().execute(
+                        "SELECT files FROM posts WHERE files LIKE ? LIMIT 1",
+                        ('%' + fn + '%',)).fetchone()
+                    if row and row["files"]:
+                        for it in json.loads(row["files"]):
+                            if it.get("name") == fn:
+                                orig = it.get("orig") or fn
+                                break
+                except Exception:
+                    pass
+                return self._send_download(real, orig)
+
+            if path.startswith("/api/"):
+                return self._api_get(path, self._query())
+            if path in ("/", ""):
+                self.path = "/" + HOME
+            if self.path.split("?")[0].endswith("/" + HOME):
+                return self._serve_index()
+
+            if path.startswith("/uploads/"):
+                # 只允许直接读取该目录下的文件名，阻断 ../ 穿越
+                fn = path[len("/uploads/"):]
+                if not fm.MEDIA_NAME_RE.match(fn):
+                    return self._err("not found", 404)
+                return super().do_GET()
+            # 其余静态文件：gzip + ETag + 304
+            #
+            # 注意：这里**绝不能**把请求交回 super().do_GET()。
+            # WEB_DIR 就是 xxwz 目录本身，父类的 SimpleHTTPRequestHandler
+            # 会把 serve.py / accounts.py / db.py 原样吐出去（目录穿越 + 同目录）。
+            # 所以白名单外的一律 404，自己收尾。
+            rel = urllib.parse.unquote(path.lstrip("/"))
+            done = self._serve_static(rel)
+            if done is not None:
+                return done
+            return self._err("not found", 404)
+        except Exception:
+            traceback.print_exc()
+            return self._err("服务器内部错误", 500)
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            if path.startswith("/api/"):
+                # 视频和附件都是裸二进制流，不能先按 JSON 解析。
+                # 踩过的坑：漏了 /api/upload/file 时，_body() 会先把请求体读掉一半，
+                # 后面 save_stream 再去读就永远等不到数据，表现为上传卡死超时。
+                if path in ("/api/upload/video", "/api/upload/file"):
+                    return self._api_post(path, {}, self._query())
+                return self._api_post(path, self._body(), self._query())
+            return self._err("not found", 404)
+        except Exception:
+            traceback.print_exc()
+            return self._err("服务器内部错误", 500)
+
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path
+        try:
+            return self._api_delete(path, self._query())
+        except Exception:
+            traceback.print_exc()
+            return self._err("服务器内部错误", 500)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.end_headers()
+
+    STATIC_CTYPES = {
+        ".html": "text/html; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".svg": "image/svg+xml",
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon",
+        ".woff2": "font/woff2",
+    }
+
+    # 允许静态访问的扩展名白名单。
+    # 关键：WEB_DIR 就是 xxwz 目录本身，serve.py / accounts.py / db.py 都躺在里面，
+    # 只靠 realpath 校验拦不住 —— 它们**本来就在根目录下**。
+    # 所以必须按扩展名白名单放行，.py 一律不给。
+    # 注意：upload 里的图片/视频也走这条路径，媒体扩展必须在里面，
+    # 否则 /uploads/xxx.mp4 会 404。
+    STATIC_ALLOWED_EXT = {
+        ".html", ".css", ".js", ".svg", ".txt", ".woff2",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
+        ".mp4", ".webm", ".ogv", ".mov", ".m4v",
+        ".mp3", ".m4a", ".wav", ".ogg",
+    }
+
+    def _send_download(self, real, orig):
+        """
+        强制下载。
+
+        关键：Content-Disposition: attachment + application/octet-stream
+        —— 就算用户传的是 .html/.js，浏览器也只会存盘，不会执行。
+        中文文件名用 RFC 5987 的 filename* 传，老浏览器回退到 filename。
+        """
+        try:
+            size = os.path.getsize(real)
+        except OSError:
+            return self._err("文件不存在", 404)
+
+        safe = re.sub(r"[^\x20-\x7e]", "_", orig) or "download"
+        quoted = urllib.parse.quote(orig, safe="")
+        self._cache_set = False
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header(
+            "Content-Disposition",
+            'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (safe, quoted))
+        # 别让浏览器猜类型
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'")
+        self._set_cache("private, max-age=0, must-revalidate")
+        self.send_header("Content-Length", str(size))
+        self.end_headers()
+        try:
+            with open(real, "rb") as fh:
+                while True:
+                    chunk = fh.read(256 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        return True
+
+    def _serve_static(self, rel):
+        """
+        自己发静态文件，代替父类的 SimpleHTTPRequestHandler。
+
+        为什么不用父类：
+          - 父类不 gzip
+          - 父类每次刷新都要重新下载整份
+          - 父类没有扩展名白名单，会把 .py 源码吐出去
+        """
+        # 扩展名白名单（先拦一道）
+        ext = os.path.splitext(rel)[1].lower()
+        if ext not in self.STATIC_ALLOWED_EXT:
+            return None
+
+        real = os.path.realpath(os.path.join(WEB_DIR, rel))
+        root = os.path.realpath(WEB_DIR)
+        # 不能在根目录之外
+        if not (real == root or real.startswith(root + os.sep)):
+            return self._err("forbidden", 403)
+        # 不能是源码/配置/数据文件（双保险）
+        if os.path.splitext(real)[1].lower() in (".py", ".pyc", ".json", ".db"):
+            return self._err("forbidden", 403)
+        if not os.path.isfile(real):
+            return None
+        try:
+            with open(real, "rb") as fh:
+                body = fh.read()
+        except OSError:
+            return None
+
+        ctype = self.STATIC_CTYPES.get(ext, "application/octet-stream")
+
+        # 内容哈希当 ETag：内容一变 etag 就变，不需要手动改版本号
+        etag = '"%s"' % hashlib.md5(body).hexdigest()[:20]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self._set_cache("no-cache")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+
+        # html 每次都来校验一下，改了立刻生效；
+        # 其他资源（图片等）短缓存
+        cache = "no-cache" if ext in (".html", ".js", ".css") else "public, max-age=300"
+        self._send_compressed(body, ctype, cache=cache,
+                              extra_headers={"ETag": etag})
+        return True
+
+    def _serve_index(self):
+        """把内容策略词表注入页面：前端用它做本地预检，与服务端同源。"""
+        try:
+            with open(os.path.join(WEB_DIR, HOME), "r", encoding="utf-8") as f:
+                html = f.read()
+        except Exception:
+            return self._err("page missing", 500)
+        blob = json.dumps(cp.CONTENT_POLICY, ensure_ascii=False)
+        welcome = json.dumps(tutor.WELCOME, ensure_ascii=False)
+        inject = ("<script>window.CONTENT_POLICY = " + blob +
+                  ";window.TUTOR_WELCOME = " + welcome + ";</script>\n")
+        html = html.replace("</head>", inject + "</head>", 1) if "</head>" in html else inject + html
+        data = html.encode("utf-8")
+        # 词表注入后内容仍然稳定，可以按最终字节算 ETag 做 304。
+        # 词表一改 ETag 就变，不会拿到旧页面。
+        etag = '"%s"' % hashlib.md5(data).hexdigest()[:20]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self._set_cache("no-cache")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._send_compressed(data, "text/html; charset=utf-8", cache="no-cache",
+                              extra_headers={"ETag": etag})
+
+    # ---------------------------------------------------------------- API: GET
+    def _api_get(self, path, q):
+        if path == "/api/admin/keyinfo":
+            a = self._require_admin()
+            if not a:
+                return None
+            return self._ok(role=a["role"], isDefault=not acct.key_is_custom(),
+                            minLen=acct.KEY_MIN_LEN, maxLen=acct.KEY_MAX_LEN)
+
+        if path == "/api/admin/session":
+            # 后台会话是否还有效
+            u = self._user()
+            a = resolve_admin(self._admin_token())
+            if not u or not a:
+                return self._err("后台未登录", 401)
+            return self._ok(user=public_user(u), role=a["role"])
+
+        if path == "/api/auth/me":
+            u = self._user()
+            if not u:
+                return self._err("未登录", 401)
+            return self._ok(user=public_user(u))
+
+        if path == "/api/me/stats":
+            u = self._need_user()
+            if not u:
+                return None
+            conn = db_mod._connect()
+            n_posts = conn.execute(
+                "SELECT COUNT(*) FROM posts WHERE uid=?", (u["id"],)).fetchone()[0]
+            n_replies = conn.execute(
+                "SELECT COUNT(*) FROM replies WHERE uid=?", (u["id"],)).fetchone()[0]
+            return self._ok(postCount=n_posts, replyCount=n_replies)
+
+        if path == "/api/ai/status":
+            cfg = ai.load_config()
+            u = self._user()
+            # 用户的个人偏好，没登录就用全局默认
+            mine = ""
+            if u:
+                mine = ((u.get("settings") or {}).get("ai_provider") or "").strip()
+            default = cfg.get("default_provider") or "glm"
+            return self._ok(
+                enabled=bool(cfg.get("enabled")),
+                configured=ai.is_configured(mine or default),
+                models=cfg.get("models") or [],
+                # 只给脱敏后的形态，绝不下发完整 key
+                keyHint=ai.mask_key(cfg.get("api_key")),
+                # ---- 后端选择
+                default_provider=default,
+                my_provider=mine or default,
+                inherited=not bool(mine),
+                providers=ai.list_providers(),
+            )
+
+        if path == "/api/me/ai-provider":
+            # GET 只读；改选择走 POST（见 _api_post）
+            u = self._need_user()
+            if not u:
+                return None
+            mine = ((u.get("settings") or {}).get("ai_provider") or "").strip()
+            default = ai.load_config().get("default_provider") or "glm"
+            return self._ok(provider=mine or default,
+                            inherited=not bool(mine),
+                            providers=ai.list_providers())
+
+        if path == "/api/notifications":
+            u = self._need_user()
+            if not u:
+                return None
+            only = (q.get("unread") or "") == "1"
+            try:
+                limit = int(q.get("limit") or 50)
+            except ValueError:
+                limit = 50
+            return self._ok(
+                items=db_mod.list_notifications(u["id"], limit=limit,
+                                                only_unread=only),
+                unread=db_mod.unread_count(u["id"]))
+
+        if path == "/api/notifications/unread":
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(unread=db_mod.unread_count(u["id"]))
+
+        if path == "/api/points":
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(balance=db_mod.balance(u["id"]),
+                            ledger=db_mod.ledger(u["id"], 30))
+
+        if path == "/api/checkin":
+            u = self._need_user()
+            if not u:
+                return None
+            st = db_mod.checkin_status(u["id"], _today_local())
+            st["balance"] = db_mod.balance(u["id"])
+            st["base"] = db_mod.CHECKIN_BASE
+            st["bonusPerDay"] = db_mod.CHECKIN_STREAK_BONUS
+            return self._ok(**st)
+
+        if path == "/api/tasks":
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(tasks=db_mod.list_tasks(50),
+                            balance=db_mod.balance(u["id"]))
+
+        if path == "/api/admin/logs":
+            a = self._require_admin()
+            if not a:
+                return None
+            try:
+                limit = int(q.get("limit") or 200)
+            except ValueError:
+                limit = 200
+            limit = max(1, min(limit, 800))
+            level = (q.get("level") or "all").strip()
+            if level not in ("all", "ok", "warn", "error", "info"):
+                level = "all"
+            try:
+                after = int(q.get("after") or 0)
+            except ValueError:
+                after = 0
+            items = cl.tail(limit=limit, after_seq=after, level=level)
+            return self._ok(items=items, stats=cl.stats(),
+                            max=cl.LOG_MAX)
+
+        if path == "/api/admin/overview":
+            a = self._require_admin()
+            if not a:
+                return None
+            users = acct.all_accounts()
+            st = fm.site_stats()          # 帖数/留言数/作者数都由 SQL 聚合算好了
+            st.update({
+                "accounts": len(users),
+                "admins": len([u for u in users if u.get("role") == "admin"]),
+                "owners": len([u for u in users if u.get("role") == "owner"]),
+                "categories": fm.category_list(),
+            })
+            st.pop("hotTags", None)
+            return self._ok(stats=st, role=a["role"])
+
+        if path == "/api/admin/posts":
+            a = self._require_admin()
+            if not a:
+                return None
+            page = fm.admin_list_posts(q=q.get("q", ""), category=q.get("category", ""),
+                                       page=q.get("page", 1), size=q.get("size", 30))
+            return self._ok(**page)
+
+        if path == "/api/admin/replies":
+            a = self._require_admin()
+            if not a:
+                return None
+            page = fm.admin_list_replies(page=q.get("page", 1), size=q.get("size", 50))
+            return self._ok(**page)
+
+        if path == "/api/admin/users":
+            a = self._require_admin()
+            if not a:
+                return None
+            return self._ok(users=acct.all_accounts(), owner=acct.owner_name())
+
+        if path == "/api/chat/sessions":
+            u = self._require_user_json()
+            if not u:
+                return None
+            return self._ok(sessions=db_mod.list_sessions(u["id"]))
+
+        if path == "/api/chat/messages":
+            u = self._require_user_json()
+            if not u:
+                return None
+            sid = q.get("id", "")
+            sess = db_mod.get_session(sid, u["id"])
+            if not sess:
+                return self._err("会话不存在", 404)
+            return self._ok(session=sess, messages=db_mod.list_chat_messages(sid))
+
+        if path == "/api/site":
+            st = fm.site_stats()
+            st["admins"] = acct.admins()
+            return self._ok(**st)
+
+        if path == "/api/posts":
+            page = fm.list_posts(
+                q=q.get("q", ""), category=q.get("category", ""), tag=q.get("tag", ""),
+                author=q.get("author", ""), page=q.get("page", 1),
+                size=q.get("size", 20), sort=q.get("sort", "active"),
+            )
+            page["posts"] = [{
+                "id": p["id"], "title": p["title"],
+                "excerpt": p.get("body", "")[:160] + ("…" if len(p.get("body", "")) > 160 else ""),
+                "category": p.get("category"), "tags": p.get("tags", []),
+                "name": p.get("name"), "uid": p.get("uid"),
+                "createdAt": p.get("createdAt"), "lastReplyAt": p.get("lastReplyAt"),
+                "replyCount": p.get("replyCount", 0),
+                "pinned": bool(p.get("pinned")), "locked": bool(p.get("locked")),
+            } for p in page["posts"]]
+            return self._ok(**page)
+
+        if path == "/api/post":
+            pid = q.get("id", "")
+            p = fm.get_post(pid)
+            if not p:
+                return self._err("帖子不存在", 404)
+            u = self._user()
+            out = dict(p)
+            admin = bool(u and acct.is_admin(u["name"]))
+            out["mine"] = bool(u and u["id"] == p.get("uid"))
+            out["canEdit"] = bool(u and (u["id"] == p.get("uid") or admin))
+            out["admin"] = admin
+            # 摘要随详情一起下发：前端打开帖子就能秒显示，不用再请求一次
+            # 指纹对不上（内容改过）就当没有缓存
+            if out.get("aiSummary"):
+                cached = fm.get_cached_summary(pid)
+                if cached:
+                    out["aiSummary"] = {"text": cached["text"], "model": cached.get("model", ""),
+                                        "at": cached.get("at", 0)}
+                else:
+                    out["aiSummary"] = None
+            else:
+                out["aiSummary"] = None
+            # 这几个是实现细节，不下发
+            out.pop("aiFingerprint", None)
+            return self._ok(post=out)
+
+        if path == "/api/replies":
+            pid = q.get("id", "")
+            if not fm.get_post(pid):
+                return self._err("帖子不存在", 404)
+            u = self._user()
+            admin = bool(u and acct.is_admin(u["name"]))
+            rows = []
+            for r in fm.list_replies(pid):
+                rr = dict(r)
+                rr["mine"] = bool(u and u["id"] == r.get("uid"))
+                rr["canDelete"] = bool(u and (u["id"] == r.get("uid") or admin))
+                rows.append(rr)
+            return self._ok(replies=rows)
+
+        return self._err("not found", 404)
+
+    # ---------------------------------------------------------------- API: POST
+    def _api_post(self, path, body, q):
+        if path == "/api/auth/register":
+            res = acct.register(body.get("name", ""), body.get("password", ""),
+                                body.get("email", ""), body.get("phone", ""),
+                                body.get("handle", ""))
+            if not res.get("ok"):
+                return self._err(res.get("error") or "注册失败")
+            return self._ok(token=res["token"], user=public_user(res["user"]))
+
+        if path == "/api/auth/checkhandle":
+            # 不登录也能查：注册页要边输边提示
+            raw = body.get("handle", "")
+            h = acct.normalize_handle(raw)
+            if not h:
+                return self._ok(available=False, handle="",
+                                reason="请输入用户码")
+            # 站长查 @AnxueP 时不该提示「站长专用」
+            me = self._user()
+            is_owner = bool(me) and (me.get("name", "").lower() ==
+                                     (acct.owner_name() or "").lower())
+            ok, err = acct.check_handle(h, is_owner=is_owner)
+            if not ok:
+                return self._ok(available=False, handle=h, reason=err)
+            users = acct.load_users()
+            if acct.handle_taken(users, h):
+                return self._ok(available=False, handle=h,
+                                reason="用户码 @%s 已被占用" % h)
+            return self._ok(available=True, handle=h, reason="可以使用")
+
+        if path == "/api/auth/suggest":
+            # 想不出用户码就让服务端给一个
+            users = acct.load_users()
+            h = acct.suggest_handle(users, body.get("name", ""))
+            return self._ok(handle=h)
+
+        if path == "/api/auth/login":
+            res = acct.login(body.get("name", ""), body.get("password", ""))
+            if not res.get("ok"):
+                return self._err(res.get("error") or "登录失败", 401)
+            return self._ok(token=res["token"], user=public_user(res["user"]))
+
+        if path == "/api/auth/logout":
+            acct.logout(self._token())
+            return self._ok()
+
+        if path == "/api/me/profile":
+            # 改头像 / 简介 / 主题 / 设置
+            u = self._need_user()
+            if not u:
+                return None
+            patch = {}
+            for k in ("avatar", "bio", "theme", "settings"):
+                if k in body:
+                    patch[k] = body[k]
+            if not patch:
+                return self._err("没有要修改的内容")
+            ok, err, user = acct.update_profile(u["id"], patch)
+            if not ok:
+                return self._err(err)
+            return self._ok(user=public_user(user))
+
+        if path == "/api/me/rename":
+            u = self._need_user()
+            if not u:
+                return None
+            new_name = (body.get("name") or "").strip()
+            ok, err, user = acct.rename(u["id"], new_name)
+            if not ok:
+                return self._err(err)
+            return self._ok(user=public_user(user),
+                            renamed=(user.get("name") != u.get("name")))
+
+        if path == "/api/me/password":
+            u = self._need_user()
+            if not u:
+                return None
+            cur = body.get("current") or ""
+            new = body.get("new") or ""
+            if not acct.verify_password(cur, u["salt"], u["hash"]):
+                return self._err("当前密码不正确")
+            if len(new) < 6:
+                return self._err("新密码至少 6 位")
+            if new == cur:
+                return self._err("新密码不能和当前密码一样")
+            users = acct.load_users()
+            if u["id"] not in users:
+                return self._err("账号不存在", 404)
+            salt = acct.make_salt()
+            users[u["id"]]["salt"] = salt
+            users[u["id"]]["hash"] = acct.hash_password(new, salt)
+            acct.save_users(users)
+            return self._ok()
+
+        if path == "/api/me/ai-provider":
+            # 用户自己选 AI 后端：glm 云端 / deepseek 本地 / 空 = 跟随全局默认
+            u = self._need_user()
+            if not u:
+                return None
+            want = (body.get("provider") or "").strip().lower()
+            if want not in ("glm", "deepseek", ""):
+                return self._err("后端只能是 glm 或 deepseek")
+            users = acct.load_users()
+            rec = users.get(u["id"])
+            if not rec:
+                return self._err("用户不存在", 404)
+            st = dict(rec.get("settings") or {})
+            if want:
+                st["ai_provider"] = want
+            else:
+                st.pop("ai_provider", None)
+            rec["settings"] = st
+            acct.save_users(users)
+            default = ai.load_config().get("default_provider") or "glm"
+            print("   [ai] %s 切到 %s" % (u.get("name"), want or "(默认 " + default + ")"),
+                  flush=True)
+            return self._ok(provider=want or default,
+                            inherited=not bool(want),
+                            providers=ai.list_providers())
+
+        if path == "/api/reply/vote":
+            u = self._need_user()
+            if not u:
+                return None
+            rid = (body.get("replyId") or "").strip()
+            try:
+                vote = int(body.get("vote"))
+            except (TypeError, ValueError):
+                return self._err("vote 参数不对")
+            if vote not in (1, -1, 0):
+                return self._err("vote 只能是 1 / -1 / 0")
+            ok, res = db_mod.vote_reply(rid, u["id"], vote)
+            if not ok:
+                return self._err(res, 404 if "不存在" in str(res) else 400)
+            return self._ok(**res)
+
+        if path == "/api/notifications/read":
+            u = self._need_user()
+            if not u:
+                return None
+            ids = body.get("ids")
+            if ids is not None and not isinstance(ids, list):
+                return self._err("ids 要是数组")
+            n = db_mod.mark_read(u["id"], ids)
+            return self._ok(marked=n, unread=db_mod.unread_count(u["id"]))
+
+        if path == "/api/notifications/delete":
+            u = self._need_user()
+            if not u:
+                return None
+            nid = (body.get("id") or "").strip()
+            if not nid:
+                return self._err("缺少 id")
+            ok = db_mod.delete_notification(u["id"], nid)
+            return self._ok(deleted=ok, unread=db_mod.unread_count(u["id"]))
+
+        if path == "/api/notifications/clear":
+            u = self._need_user()
+            if not u:
+                return None
+            n = db_mod.clear_notifications(u["id"])
+            return self._ok(deleted=n, unread=0)
+
+        if path == "/api/checkin":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, res = db_mod.checkin(u["id"], _today_local())
+            if not ok:
+                return self._err(res, 400)
+            st = db_mod.checkin_status(u["id"], _today_local())
+            # res 和 st 都有 streak / points 这类键，直接 **res, **st 会因重复键报错，
+            # 先合并成一个字典再展开
+            merged = dict(res)
+            merged.update(st)
+            merged["balance"] = db_mod.balance(u["id"])
+            merged["gained"] = int(res.get("points") or 0)
+            return self._ok(**merged)
+
+        if path == "/api/points/glow":
+            u = self._need_user()
+            if not u:
+                return None
+            pid = (body.get("postId") or "").strip()
+            post = db_mod.get_post(pid) if pid else None
+            if not post:
+                return self._err("帖子不存在", 404)
+            if post.get("uid") != u["id"]:
+                return self._err("只能给自己发的帖子加特效", 403)
+
+            cost = GLOW_COST
+            hours = GLOW_HOURS
+            ok, res = db_mod.add_points(u["id"], -cost, "spend_glow",
+                                        "帖子标题发光 %d 小时" % hours)
+            if not ok:
+                return self._err(res or "积分不够", 400)
+
+            until = int(time.time()) + hours * 3600
+            db_mod.set_glow(pid, until)
+            return self._ok(glowUntil=until, cost=cost,
+                            balance=db_mod.balance(u["id"]))
+
+        if path == "/api/tasks":
+            u = self._need_user()
+            if not u:
+                return None
+            title = (body.get("title") or "").strip()
+            text = (body.get("body") or "").strip()
+            try:
+                reward = int(body.get("reward") or 0)
+            except (TypeError, ValueError):
+                reward = 0
+            if not title:
+                return self._err("给任务起个标题")
+            if len(title) > 80:
+                return self._err("标题太长")
+            if reward < 1 or reward > 500:
+                return self._err("悬赏要在 1-500 积分之间")
+            # 发布时先冻结赏金，避免接了单却付不出
+            ok, res = db_mod.add_points(u["id"], -reward, "task_hold",
+                                        "发布任务「%s」冻结" % title[:20])
+            if not ok:
+                return self._err(res or "积分不够", 400)
+            tid = db_mod.create_task(u["id"], title, text, reward)
+            return self._ok(taskId=tid, balance=db_mod.balance(u["id"]))
+
+        if path == "/api/task/take":
+            u = self._need_user()
+            if not u:
+                return None
+            tid = (body.get("taskId") or "").strip()
+            ok, res = db_mod.take_task(tid, u["id"], u.get("name") or "")
+            if not ok:
+                return self._err(res, 400)
+            # 通知发布者
+            tasks = {t["id"]: t for t in db_mod.list_tasks(200)}
+            t = tasks.get(tid)
+            if t:
+                db_mod.add_notification(
+                    t["uid"], "task", u["id"], u.get("name") or "",
+                    "", "", "", "%s 接了你的任务「%s」" % (
+                        u.get("name") or "有人", t["title"][:20]),
+                    "#tasks")
+            return self._ok(msg=res)
+
+        if path == "/api/task/finish":
+            u = self._need_user()
+            if not u:
+                return None
+            tid = (body.get("taskId") or "").strip()
+            result = (body.get("result") or "").strip()
+            if not result:
+                return self._err("说说你做了什么")
+            ok, res = db_mod.finish_task(tid, u["id"], result[:2000])
+            if not ok:
+                return self._err(str(res), 400)
+            tasks = {t["id"]: t for t in db_mod.list_tasks(200)}
+            t = tasks.get(tid) or {}
+            db_mod.add_notification(
+                t.get("uid", ""), "task", u["id"], u.get("name") or "",
+                "", "", "", "%s 交付了「%s」，赏金 %d 分已到账" % (
+                    u.get("name") or "对方", (t.get("title") or "")[:20],
+                    int(res.get("reward") or 0) if isinstance(res, dict) else 0),
+                "#tasks")
+            return self._ok(**(res if isinstance(res, dict) else {}),
+                            balance=db_mod.balance(u["id"]))
+
+        if path == "/api/task/cancel":
+            u = self._need_user()
+            if not u:
+                return None
+            tid = (body.get("taskId") or "").strip()
+            ok, res = db_mod.cancel_task(tid, u["id"])
+            if not ok:
+                return self._err(res, 400)
+            # 取消后退回冻结的赏金
+            tasks = {t["id"]: t for t in db_mod.list_tasks(200)}
+            t = tasks.get(tid)
+            if t:
+                db_mod.add_points(u["id"], int(t["reward"]), "task_refund",
+                                  "取消任务退回")
+            return self._ok(msg=res, balance=db_mod.balance(u["id"]))
+
+        if path == "/api/me/handle":
+            # 用户码**不允许修改**：它是注册时定下的登录标识。
+            # 直接拒绝，别让前端以为能改。
+            u = self._need_user()
+            if not u:
+                return None
+            return self._err("用户码注册后不能修改", 403)
+
+        if path == "/api/admin/unlock":
+            u = self._need_user()
+            if not u:
+                return None
+            role = acct.role_of(u["name"])
+            if not role:
+                return self._err("当前账号没有后台权限", 403)
+            ip = self.client_address[0] if self.client_address else "-"
+            ok, err = acct.check_owner_key(body.get("key", ""), ip)
+            if not ok:
+                return self._err(err or "密钥错误", 403)
+            tok = issue_admin_token(u["id"], role)
+            print("   [admin] %s 解锁后台（%s）" % (u["name"], role), flush=True)
+            return self._ok(adminToken=tok, role=role, user=public_user(u), ttl=ADMIN_TTL)
+
+        if path == "/api/admin/change-key":
+            a = self._require_admin()
+            if not a:
+                return None
+            if a["role"] != "owner":
+                return self._err("只有站长可以修改后台密钥", 403)
+            cur = (body.get("current") or "").strip()
+            new1 = (body.get("new") or "").strip()
+            new2 = (body.get("confirm") or "").strip()
+
+            # 先验证当前密钥（走同一套限流，防止有人拿旧会话暴力试）
+            ip = self.client_address[0] if self.client_address else "-"
+            ok, err = acct.check_owner_key(cur, ip)
+            if not ok:
+                return self._err(err or "当前密钥不正确", 403)
+            if new1 != new2:
+                return self._err("两次输入的新密钥不一致")
+            if new1 == cur:
+                return self._err("新密钥不能和当前密钥相同")
+            ok2, err2 = acct.save_owner_key(new1)
+            if not ok2:
+                return self._err(err2)
+            acct.clear_key_fails()
+            print("   [admin] 站长修改了后台密钥", flush=True)
+            return self._ok(changed=True)
+
+        if path == "/api/admin/lock":
+            with _admin_lock:
+                _ADMIN_TOKENS.pop(self._admin_token(), None)
+            return self._ok()
+
+        if path == "/api/upload/video":
+            u = self._need_user()
+            if not u:
+                return None
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0:
+                return self._err("没有收到视频数据")
+            name, err = save_video_stream(self.rfile, length)
+            if err:
+                return self._err(err, 413 if "超过" in err else 400)
+            return self._ok(name=name, url="/uploads/" + name, size=length,
+                            kind="video")
+
+        if path == "/api/upload/file":
+            # 任意附件：裸二进制流 + 文件名放在头里（避免 33% base64 膨胀）
+            u = self._need_user()
+            if not u:
+                return None
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            # 文件名可能含中文，用 URL 编码传，这里解回来
+            raw_name = self.headers.get("X-Filename") or ""
+            try:
+                raw_name = urllib.parse.unquote(raw_name)
+            except Exception:
+                pass
+            meta, err = att.save_stream(self.rfile, length, raw_name, UPLOAD_DIR)
+            if err:
+                return self._err(err, 413 if "超过" in err else 400)
+            meta["url"] = "/api/file/" + meta["name"]
+            meta["sizeText"] = att.human_size(meta["size"])
+            # 前端要根据这个显示「AI 可读」标记
+            meta["readable"] = att.is_text(meta.get("ext") or "")
+            return self._ok(file=meta)
+
+        if path == "/api/upload":
+            u = self._need_user()
+            if not u:
+                return None
+            data = body.get("data") or ""
+            if "," in data and data.strip().startswith("data:"):
+                data = data.split(",", 1)[1]      # 去掉 data:image/png;base64, 前缀
+            try:
+                raw = base64.b64decode(data, validate=False)
+            except Exception:
+                return self._err("图片数据解析失败")
+            name, err = save_image(raw)
+            if err:
+                return self._err(err)
+            return self._ok(name=name, url="/uploads/" + name, size=len(raw))
+
+        if path == "/api/chat/send":
+            u = self._need_user()
+            if not u:
+                return None
+            cfg = ai.load_config()
+            if not cfg.get("enabled"):
+                return self._err("AI 功能未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+
+            text = (body.get("message") or "").strip()
+            if not text:
+                return self._err("说点什么吧")
+
+            limited, wait = tutor.rate_limited(u["id"])
+            if limited:
+                return self._err("问得太频繁，请 %d 秒后再试" % wait, 429)
+
+            # 没给会话 id 就新建一个
+            sid = (body.get("sessionId") or "").strip()
+            if sid:
+                sess = db_mod.get_session(sid, u["id"])
+                if not sess:
+                    return self._err("会话不存在", 404)
+            else:
+                sid = "c_" + secrets.token_hex(8)
+                db_mod.create_session(sid, u["id"], "")
+                sess = db_mod.get_session(sid)
+
+            # 先取历史，再存这条用户消息 —— 顺序反了的话历史里会混进当前问题，
+            # 交给模型时就有重复内容（之前的做法靠字符串比对去重，内容一样时不可靠）
+            history = db_mod.list_chat_messages(sid, limit=tutor.MAX_HISTORY * 2)
+
+            ok, out, meta = tutor.reply(history, text, provider=self._ai_provider(u))
+            if not ok:
+                # 失败了不落库，避免留下一问一空的残片
+                return self._err(out or "AI 回复失败", 502)
+
+            mid = "m_" + secrets.token_hex(8)
+            db_mod.insert_chat_message(mid, sid, "user", text)
+            aid = "m_" + secrets.token_hex(8)
+            db_mod.insert_chat_message(aid, sid, "assistant", out)
+
+            # 会话标题只在第一次提问时定，之后一直不变
+            title = ""
+            if not (sess or {}).get("title"):
+                title = text[:24] + ("…" if len(text) > 24 else "")
+            db_mod.touch_session(sid, title or None)
+
+            return self._ok(sessionId=sid, reply=out,
+                            model=(meta or {}).get("model", ""),
+                            usage=(meta or {}).get("usage") or {})
+
+        if path == "/api/chat/stream":
+            # ---- SSE 流式聊天
+            u = self._need_user()
+            if not u:
+                return None
+            cfg = ai.load_config()
+            if not cfg.get("enabled"):
+                return self._err("AI 功能未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+
+            text = (body.get("message") or "").strip()
+            if not text:
+                return self._err("说点什么吧")
+            if len(text) > 4000:
+                return self._err("太长了，最多 4000 字")
+
+            limited, wait = tutor.rate_limited(u["id"])
+            if limited:
+                return self._err("问得太频繁，请 %d 秒后再试" % wait, 429)
+
+            sid = (body.get("sessionId") or "").strip()
+            if sid:
+                sess = db_mod.get_session(sid, u["id"])
+                if not sess:
+                    return self._err("会话不存在", 404)
+            else:
+                sid = "c_" + secrets.token_hex(8)
+                db_mod.create_session(sid, u["id"], "")
+                sess = db_mod.get_session(sid)
+
+            history = db_mod.list_chat_messages(
+                sid, limit=tutor.MAX_HISTORY * 2)
+
+            # ---- 先把响应头写出去，之后就是流
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            # 必须是 close，不能是 keep-alive。
+            #
+            # 原因：这个响应既没有 Content-Length 也没用 chunked 编码，
+            # HTTP/1.1 里这种情况只能靠「连接关闭」告诉浏览器响应结束了。
+            # 之前写的是 keep-alive —— 浏览器不知道流什么时候完，
+            # reader.read() 一直不返回 done:true，
+            # 前端的外层读流循环永久挂起 → 按钮停在"发送中"→ 第二次发不出去。
+            self.send_header("Connection", "close")
+            # 防 nginx / frp 这类反代缓冲
+            self.send_header("X-Accel-Buffering", "no")
+            # 明确告诉客户端这是流，不要指望长度
+            self.send_header("Transfer-Encoding", "identity")
+            self.end_headers()
+            self.close_connection = True
+
+            def sse(obj):
+                """写一条 SSE 事件并立刻 flush。"""
+                try:
+                    payload = json.dumps(obj, ensure_ascii=False)
+                    self.wfile.write(("data: " + payload + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return False
+                return True
+
+            collected = []
+            failed = ""
+            provider_used = ""
+            notice = ""
+
+            # 提示前端：会话已经建好了（不管成功失败，前端都需要这个 id 续聊）
+            if not sse({"sessionId": sid}):
+                return None
+
+            try:
+                for kind, piece in ai.ask_msgs_stream(
+                        tutor.build_messages(history, text),
+                        max_tokens=tutor.MAX_TOKENS,
+                        temperature=tutor.TEMPERATURE,
+                        provider=self._ai_provider(u)):
+                    if kind == "text":
+                        collected.append(piece)
+                        if not sse({"t": piece}):
+                            break
+                    elif kind == "notice":
+                        notice = piece
+                        sse({"notice": piece})
+                    elif kind == "error":
+                        failed = piece
+                        sse({"error": piece})
+                    elif kind == "done":
+                        provider_used = (piece or {}).get("provider", "")
+            except Exception:
+                traceback.print_exc()
+                failed = "AI 调用出错"
+                sse({"error": failed})
+
+            reply = "".join(collected).strip()
+
+            # 只有成功且有内容才落库（失败不留下残片）
+            if reply and not failed:
+                mid = "m_" + secrets.token_hex(8)
+                db_mod.insert_chat_message(mid, sid, "user", text)
+                aid = "m_" + secrets.token_hex(8)
+                db_mod.insert_chat_message(aid, sid, "assistant", reply)
+                title = ""
+                if not (sess or {}).get("title"):
+                    title = text[:24] + ("…" if len(text) > 24 else "")
+                db_mod.touch_session(sid, title or None)
+
+            sse({"done": True, "sessionId": sid, "reply": reply,
+                 "model": provider_used, "error": failed, "notice": notice})
+            print("   [chat] %s 流式完成 %d 字（%s）"
+                  % (u.get("name"), len(reply), provider_used or "?"), flush=True)
+            return None
+
+        if path in ("/api/ai/quiz", "/api/ai/cards", "/api/ai/related",
+                    "/api/ai/keywords"):
+            # 四个「帖子级」AI 工具：都要登录 + 限流 + 缓存
+            u = self._need_user()
+            if not u:
+                return None
+            cfg = ai.load_config()
+            if not cfg.get("enabled"):
+                return self._err("AI 功能未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+
+            tool = path.rsplit("/", 1)[-1]
+            force = bool(body.get("force"))
+            pid = (body.get("id") or "").strip()
+
+            # 帖子级工具：拿帖子内容
+            title, text = body.get("title", ""), body.get("body", "")
+            files = []
+            if pid:
+                p = fm.get_post(pid)
+                if not p:
+                    return self._err("帖子不存在", 404)
+                title, text = p.get("title", ""), p.get("body", "")
+                files = p.get("files") or []
+            if not (title or text or files) and tool != "related":
+                return self._err("没有可分析的内容")
+
+            # 附件里的文本也一起喂给模型（读不了的只记说明）
+            attach_text, attach_notes = _attach_text(files)
+            if attach_text:
+                text = text + attach_text
+
+            # 判断标准是「有没有**可分析的正文**」，不是有没有标题 ——
+            # 一篇只有 PDF 附件、正文为空的帖子，标题再具体也没用。
+            if not text.strip() and tool != "related":
+                if attach_notes:
+                    names = "；".join(attach_notes)
+                    return self._err(
+                        "附件里没有可读的文字内容（%s）。"
+                        "换个能出文字的格式，或把内容贴到正文里。" % names[:80])
+                return self._err("这篇帖子没有可分析的文字内容")
+
+            # 缓存 key = 工具 + 帖子 id + 内容指纹（含附件文本，改了就失效）
+            fp = _content_fingerprint(title, text)
+            ckey = "%s|%s|%s" % (tool, pid or fp, fp if pid else "")
+            if pid and not force:
+                cached = db_mod.ai_cache_get(ckey)
+                if cached:
+                    print("   [ai] %s 缓存命中 %s" % (tool, pid), flush=True)
+                    out = dict(cached["data"])
+                    out["cached"] = True
+                    out["model"] = cached.get("model", "")
+                    return self._ok(**out)
+
+            # 相关推荐要查同分类的候选
+            if tool == "related":
+                cands = []
+                if pid:
+                    p = fm.get_post(pid)
+                    cat = (p or {}).get("category", "")
+                    for c in (fm.list_posts(category=cat, page=1, size=30) or {}).get("posts", []):
+                        if c.get("id") != pid:
+                            cands.append({"id": c.get("id"),
+                                          "title": c.get("title", ""),
+                                          "category": c.get("category", "")})
+                if not cands:
+                    return self._ok(ids=[], model="", cached=False)
+
+            limited, wait = ai.rate_limited_tool(u["id"], tool)
+            if limited:
+                return self._err("这个功能调用太频繁，请 %d 秒后再试" % wait, 429)
+
+            try:
+                if tool == "quiz":
+                    ok, res = ai_tools.quiz(title, text, body.get("count") or 3,
+                            provider=self._ai_provider(u))
+                elif tool == "cards":
+                    ok, res = ai_tools.cards(title, text, provider=self._ai_provider(u))
+                elif tool == "keywords":
+                    ok, res = ai_tools.keywords(title, text)
+                else:
+                    ok, res = ai_tools.related(title, text, cands)
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+
+            if not ok:
+                return self._err(str(res) or "AI 调用失败", 502)
+
+            # 写缓存
+            if pid:
+                db_mod.ai_cache_put(ckey, tool, pid,
+                                    res, res.get("model", "") if isinstance(res, dict) else "")
+            out = dict(res) if isinstance(res, dict) else {"data": res}
+            out["cached"] = False
+            if attach_notes:
+                out["fileNotes"] = attach_notes
+            return self._ok(**out)
+
+        if path == "/api/ai/ask":
+            # ---- 论坛全局 RAG：检索历史帖子再回答
+            u = self._need_user()
+            if not u:
+                return None
+            cfg = ai.load_config()
+            if not cfg.get("enabled"):
+                return self._err("AI 功能未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+
+            question = (body.get("q") or "").strip()
+            if not question:
+                return self._err("想搜什么？")
+            if len(question) > 300:
+                return self._err("问题太长了，精简一下")
+
+            limited, wait = ai.rate_limited_tool(u["id"], "ask")
+            if limited:
+                return self._err("问得太频繁，请 %d 秒后再试" % wait, 429)
+
+            # 1. 检索
+            try:
+                hits = rag.retrieve(question, limit=rag.MAX_POSTS)
+            except Exception:
+                traceback.print_exc()
+                return self._err("检索出错", 500)
+
+            context, used = rag.build_context(hits)
+            if not used:
+                return self._ok(answer="论坛里还没有相关的讨论内容。"
+                                       "换个说法试试，或者发帖问问大家。",
+                                used=[], model="", pooled=0)
+
+            # 2. 生成
+            msgs = [
+                {"role": "system", "content": rag.RAG_SYS},
+                {"role": "user", "content":
+                    "参考资料：\n\n" + context + "\n\n问题：" + question},
+            ]
+            ok, out, meta = ai.ask_msgs(
+                msgs, max_tokens=900, temperature=0.3,
+                provider=self._ai_provider(u))
+            if not ok:
+                return self._err(out or "AI 回答失败", 502)
+
+            print("   [rag] %s 问「%s」→ 用了 %d 篇帖子"
+                  % (u.get("name"), question[:24], len(used)), flush=True)
+            return self._ok(answer=out, used=used,
+                            model=(meta or {}).get("model", ""),
+                            pooled=len(used))
+
+        if path == "/api/ai/plan/chunk":
+            # 生成一批（默认 7 天）。前端循环调用，避免单请求超时。
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled") or not ai.is_configured(self._ai_provider(u)):
+                return self._err("AI 功能未启用", 503)
+
+            goal = (body.get("goal") or "").strip()
+            if not goal:
+                return self._err("说说你的学习目标")
+            try:
+                _t = body.get("total")
+                total = int(_t) if _t is not None and _t != "" else 7
+                total = max(ai365.PLAN_MIN_DAYS, min(total, ai365.PLAN_MAX_DAYS))
+                start = max(1, int(body.get("start") or 1))
+                count = max(1, min(int(body.get("count") or 7), ai365.PLAN_CHUNK_MAX))
+            except (TypeError, ValueError):
+                return self._err("参数不正确")
+            end = min(start + count - 1, total)
+
+            limited, wait = ai.rate_limited_tool(u["id"], "plan")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+
+            # 全部已排主题都要传给模型，否则它会重复排前面的内容
+            done = [str(x)[:60] for x in (body.get("done") or [])][:80]
+            try:
+                ok, res = ai365._plan_chunk(goal, body.get("level", "") or "未说明",
+                                            start, end, total, done,
+                                            grade=(body.get("grade") or "").strip(),
+                                            provider=self._ai_provider(u),
+                                            web_context=(body.get("webContext") or "")[:2400])
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "生成失败", 502)
+            return self._ok(plan=res["rows"], start=start, end=end,
+                            total=total, model=res.get("model", ""))
+
+        if path == "/api/ai/plan":
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled") or not ai.is_configured(self._ai_provider(u)):
+                return self._err("AI 功能未启用", 503)
+            goal = (body.get("goal") or "").strip()
+            if not goal:
+                return self._err("说说你的学习目标")
+            limited, wait = ai.rate_limited_tool(u["id"], "plan")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+            try:
+                ok, res = ai365.plan(goal, body.get("days") or 7,
+                        body.get("level", ""),
+                        provider=self._ai_provider(u),
+                        grade=(body.get("grade") or "").strip(),
+                        use_web=bool(body.get("web")))
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "生成失败", 502)
+            return self._ok(**res)
+
+        if path == "/api/ai/diagnose":
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled") or not ai.is_configured(self._ai_provider(u)):
+                return self._err("AI 功能未启用", 503)
+            limited, wait = ai.rate_limited_tool(u["id"], "diagnose")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+            try:
+                ok, res = ai365.diagnose(body.get("question", ""),
+                                         body.get("mine", ""),
+                                         body.get("right", ""),
+                                         provider=self._ai_provider(u))
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "分析失败", 502)
+            return self._ok(**res)
+
+        if path == "/api/ai/compare":
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled") or not ai.is_configured(self._ai_provider(u)):
+                return self._err("AI 功能未启用", 503)
+            limited, wait = ai.rate_limited_tool(u["id"], "compare")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+            try:
+                ok, res = ai365.compare(body.get("a", ""), body.get("b", ""),
+                                        body.get("subject", ""),
+                                        provider=self._ai_provider(u))
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "对比失败", 502)
+            return self._ok(**res)
+
+        if path == "/api/ai/polish":
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled") or not ai.is_configured(self._ai_provider(u)):
+                return self._err("AI 功能未启用", 503)
+            limited, wait = ai.rate_limited_tool(u["id"], "polish")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+            try:
+                ok, res = ai365.polish(body.get("text", ""), body.get("tone", "自然"),
+                             provider=self._ai_provider(u))
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "润色失败", 502)
+            return self._ok(**res)
+
+        if path == "/api/ai/translate":
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled"):
+                return self._err("AI 功能未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+            text = (body.get("text") or "").strip()
+            if not text:
+                return self._err("没有要翻译的内容")
+            if len(text) > 2000:
+                return self._err("一次最多翻译 2000 字")
+            limited, wait = ai.rate_limited_tool(u["id"], "translate")
+            if limited:
+                return self._err("AI 调用太频繁，请 %d 秒后再试" % wait, 429)
+            try:
+                ok, res = ai_tools.translate(text, provider=self._ai_provider(u))
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "翻译失败", 502)
+            return self._ok(text=res.get("text", ""), model=res.get("model", ""))
+
+        if path == "/api/ai/refine":
+            # 发帖前润色：不缓存，内容每次可能不同
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled"):
+                return self._err("AI 功能未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+            title = (body.get("title") or "").strip()
+            text = (body.get("body") or "").strip()
+            if not text:
+                return self._err("先写点内容再润色")
+            limited, wait = ai.rate_limited_tool(u["id"], "refine")
+            if limited:
+                return self._err("AI 调用太频繁，请 %d 秒后再试" % wait, 429)
+            try:
+                ok, res = ai_tools.refine(title, text, provider=self._ai_provider(u))
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "润色失败", 502)
+            return self._ok(title=res.get("title", ""), body=res.get("body", ""),
+                            changes=res.get("changes") or [],
+                            model=res.get("model", ""))
+
+        if path == "/api/ai/summarize":
+            u = self._need_user()
+            if not u:
+                return None
+            cfg = ai.load_config()
+            if not cfg.get("enabled"):
+                return self._err("AI 总结未启用", 503)
+            if not ai.is_configured(self._ai_provider(u)):
+                ok2, why2 = self._ai_ready(u)
+                return self._err(why2 or "AI 不可用", 503)
+
+            pid = (body.get("id") or "").strip()
+            force = bool(body.get("force"))
+
+            # ---- 先查缓存：命中就直接返回，连限流都不用走
+            if pid and not force:
+                cached = fm.get_cached_summary(pid)
+                if cached:
+                    print("   [ai] 缓存命中 %s（模型 %s）" % (pid, cached.get("model") or "?"),
+                          flush=True)
+                    return self._ok(summary=cached["text"],
+                                    model=cached.get("model", ""),
+                                    at=cached.get("at", 0),
+                                    cached=True, usage={})
+
+            # ---- 缓存没有，才真正调模型
+            limited, wait = ai.rate_limited(u["id"])
+            if limited:
+                return self._err("调用太频繁，请 %d 秒后再试" % wait, 429)
+
+            if pid:
+                p = fm.get_post(pid)
+                if not p:
+                    return self._err("帖子不存在", 404)
+                title, text = p.get("title", ""), p.get("body", "")
+            else:
+                # 允许直接传文本（写出前的预览也能总结）
+                title, text = body.get("title", ""), body.get("body", "")
+            # 附带留言一起总结，信息更全
+            if pid:
+                rows = fm.list_replies(pid)
+                if rows:
+                    text += "\n\n【网友留言】\n" + "\n".join(
+                        "- " + r.get("name", "") + "：" + r.get("body", "") for r in rows[:20])
+            ok, out, meta = ai.summarize(title, text, provider=self._ai_provider(u))
+            if not ok:
+                return self._err(out or "总结失败", 502)
+
+            model = (meta or {}).get("model", "")
+            # ---- 写回缓存（只有真帖子才存，草稿预览不存）
+            if pid:
+                try:
+                    fm.cache_summary(pid, out, model)
+                    print("   [ai] 已缓存 %s（模型 %s）" % (pid, model or "?"), flush=True)
+                except Exception:
+                    traceback.print_exc()
+
+            return self._ok(summary=out, model=model,
+                            usage=(meta or {}).get("usage") or {}, cached=False)
+
+        if path == "/api/ai/cache-stats":
+            a = self._require_admin()
+            if not a:
+                return None
+            return self._ok(**db_mod.ai_cache_stats())
+
+        if path == "/api/admin/ai":
+            a = self._require_admin()
+            if not a:
+                return None
+            if a["role"] != "owner":
+                return self._err("只有站长可以修改 AI 设置", 403)
+            cfg = ai.load_config()
+            key = (body.get("api_key") or "").strip()
+            if key:
+                # 肉眼校验：智谱 key 是一长串，不含空格，形如 id.secret 或 32 位 hex
+                if len(key) < 16 or any(c.isspace() for c in key):
+                    return self._err("API Key 格式不对：应该是一长串，不含空格")
+                if key.count(".") > 1:
+                    return self._err("API Key 格式不对：新格式是 id.secret，只有一个英文句点")
+                cfg["api_key"] = key
+            if "enabled" in body:
+                cfg["enabled"] = bool(body["enabled"])
+            if body.get("models"):
+                ms = body["models"]
+                if isinstance(ms, str):
+                    ms = [m.strip() for m in ms.split(",") if m.strip()]
+                if ms:
+                    cfg["models"] = ms[:5]
+            if body.get("clear_key"):
+                cfg["api_key"] = ""
+
+            # ---- 后端相关配置
+            dp = (body.get("default_provider") or "").strip().lower()
+            if dp in ("glm", "deepseek"):
+                cfg["default_provider"] = dp
+            for k in ("local_url", "local_model"):
+                v = (body.get(k) or "").strip()
+                if v:
+                    cfg[k] = v
+            if "local_fallback" in body:
+                cfg["local_fallback"] = bool(body["local_fallback"])
+            if "local_timeout" in body:
+                try:
+                    cfg["local_timeout"] = max(10, min(int(body["local_timeout"]), 600))
+                except (TypeError, ValueError):
+                    pass
+
+            ai.save_config(cfg)
+            print("   [ai] 站长更新了 AI 设置（key=%s, 默认后端=%s, 启用=%s）"
+                  % (ai.mask_key(cfg.get("api_key")) or "空",
+                     cfg.get("default_provider"), cfg.get("enabled")), flush=True)
+            return self._ok(configured=ai.is_configured(
+                                (cfg.get("default_provider") or "glm")),
+                            enabled=cfg.get("enabled"),
+                            models=cfg.get("models"),
+                            keyHint=ai.mask_key(cfg.get("api_key")),
+                            default_provider=cfg.get("default_provider"),
+                            local_model=cfg.get("local_model"),
+                            providers=ai.list_providers())
+
+        if path == "/api/admin/ai/test":
+            a = self._require_admin()
+            if not a:
+                return None
+            if a["role"] != "owner":
+                return self._err("只有站长可以测试 AI 设置", 403)
+            # 允许测试指定的后端；不指定就测所有可用后端
+            want = (body.get("provider") or "").strip().lower()
+            if want in ("glm", "deepseek"):
+                targets = [want]
+            else:
+                targets = [p["id"] for p in ai.list_providers() if p.get("available")]
+
+            if not targets:
+                return self._err("没有可用的 AI 后端", 503)
+
+            results = []
+            for prov in targets:
+                ok, out, meta = ai.summarize(
+                    "测试", "这是一条连通性测试。请用一句话说明你收到了这条消息。",
+                    api_key=body.get("api_key") or None, provider=prov)
+                results.append({
+                    "provider": prov,
+                    "ok": bool(ok),
+                    "reply": out if ok else "",
+                    "error": "" if ok else str(out or "测试失败"),
+                    "model": (meta or {}).get("model", ""),
+                    "ms": (meta or {}).get("ms"),
+                })
+
+            # 全部失败才算失败
+            if not any(r["ok"] for r in results):
+                return self._err("；".join("%s: %s" % (r["provider"], r["error"])
+                                          for r in results), 502)
+            return self._ok(results=results,
+                            # 兼容旧字段
+                            reply=next((r["reply"] for r in results if r["ok"]), ""),
+                            model=next((r["model"] for r in results if r["ok"]), ""))
+
+        if path == "/api/admin/purge":
+            a = self._require_admin()
+            if not a:
+                return None
+            if a["role"] != "owner":
+                return self._err("只有站长可以执行", 403)
+            res = fm.purge_forbidden()
+            print("   [admin] 站长清理违禁内容：帖子 %d、留言 %d"
+                  % (len(res["posts"]), len(res["replies"])), flush=True)
+            return self._ok(**res)
+
+        if path == "/api/admin/logs/clear":
+            a = self._require_admin()
+            if not a:
+                return None
+            cl.clear()
+            return self._ok(cleared=True)
+
+        if path == "/api/admin/clear":
+            a = self._require_admin()
+            if not a:
+                return None
+            if a["role"] != "owner":
+                return self._err("只有站长可以执行", 403)
+            if (body.get("confirm") or "") != "DELETE-ALL":
+                return self._err("请确认：需要传 confirm=DELETE-ALL")
+            res = fm.clear_all_content()
+            print("   [admin] 站长清空全部内容：帖子 %d、留言 %d"
+                  % (res["posts"], res["replies"]), flush=True)
+            return self._ok(**res)
+
+        if path == "/api/auth/forgot":
+            res = acct.forgot(body.get("email", ""))
+            return self._json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/auth/reset":
+            res = acct.reset(body.get("email", ""), body.get("code", ""), body.get("password", ""))
+            return self._json(res, 200 if res.get("ok") else 400)
+
+        if path == "/api/post":
+            u = self._need_user()
+            if not u:
+                return None
+            p, err = fm.create_post(u["id"], u["name"], body.get("title", ""),
+                                    body.get("body", ""), body.get("category", "general"),
+                                    body.get("tags", []), body.get("images"),
+                                    body.get("videos"), body.get("files"))
+            if err:
+                return self._err(err)
+            # 词表已过，再过一道 AI 语义审核（拦闲聊和绕过的游戏话题）
+            g = guard.review(p.get("title", ""), p.get("body", ""), "帖子",
+                             api_key=cfg_key_override(body),
+                             has_media=bool(p.get("images") or p.get("videos")
+                                            or p.get("files")))
+            if not g["allowed"]:
+                # 已经落库的先撤掉，别留脏数据
+                try:
+                    fm.delete_post(p["id"], p["uid"], "owner")
+                except Exception:
+                    pass
+                print("   [guard] 拒绝发帖（%s）：%s" % (g["verdict"], g.get("reason", "")[:40]),
+                      flush=True)
+                return self._err(g["reason"], 422)
+            if g.get("verdict") != "ok":
+                print("   [guard] 放行但存疑（%s）：%s" % (g["verdict"], g.get("reason", "")[:40]),
+                      flush=True)
+            # 正文里 @ 到的人发通知
+            try:
+                n = notify_mentions(p.get("title", "") + "\n" + p.get("body", ""),
+                                    u, p)
+                if n:
+                    print("   [mention] 帖子 %s 通知了 %d 人" % (p.get("id"), n),
+                          flush=True)
+            except Exception:
+                traceback.print_exc()
+            return self._ok(post=p)
+
+        if path == "/api/post/update":
+            u = self._need_user()
+            if not u:
+                return None
+            pid = body.get("id", "")
+            if not pid:
+                return self._err("缺少 id")
+            a = resolve_admin(self._admin_token())
+            role = a["role"] if a else acct.role_of(u["name"])
+            backstage = body.get("backstage") is True and bool(a)
+            p, err = fm.update_post(pid, u["id"], role,
+                                    title=body.get("title"), body=body.get("body"),
+                                    category=body.get("category"), tags=body.get("tags"),
+                                    pinned=body.get("pinned"), locked=body.get("locked"),
+                                    moderated=backstage,
+                                    images=body.get("images") if "images" in body else None,
+                                    videos=body.get("videos") if "videos" in body else None)
+            if err:
+                return self._err(err, 403 if "无权" in err else 400)
+            return self._ok(post=p)
+
+        if path == "/api/replies":
+            u = self._need_user()
+            if not u:
+                return None
+            item, err = fm.add_reply(body.get("id", ""), u["id"], u["name"],
+                                     body.get("body", ""), body.get("images"),
+                                     body.get("videos"))
+            if err:
+                return self._err(err, 404 if "不存在" in err else 400)
+            # 留言同样审核（只审文字，图片视频走词表）
+            g = guard.review("", item.get("body", ""), "留言",
+                             api_key=cfg_key_override(body),
+                             has_media=bool(item.get("images") or item.get("videos")))
+            if not g["allowed"]:
+                try:
+                    fm.delete_reply(item["postId"], item["id"], item["uid"], "owner")
+                except Exception:
+                    pass
+                print("   [guard] 拒绝留言（%s）：%s" % (g["verdict"], g.get("reason", "")[:40]),
+                      flush=True)
+                return self._err(g["reason"], 422)
+
+            # @ 提及 + 通知楼主（楼主在正文里被 @ 时由 notify_mentions 发，
+            # 这里只补「楼主没被 @ 到」的情况，避免重复）
+            try:
+                post = fm.get_post(item.get("postId") or "")
+                body_text = item.get("body", "")
+                n = notify_mentions(body_text, u, post,
+                                    replyId=item.get("id"),
+                                    link="#p=" + (item.get("postId") or ""))
+                mentioned = parse_mentions(body_text)
+                owner_name = (post or {}).get("name") or ""
+                owner_uid = (post or {}).get("uid") or ""
+                if (owner_uid and owner_uid != u["id"]
+                        and owner_name.lower() not in {x.lower() for x in mentioned}):
+                    db_mod.add_notification(
+                        owner_uid, "reply", u["id"], u.get("name") or "",
+                        item.get("postId") or "", (post or {}).get("title") or "",
+                        item.get("id") or "",
+                        "%s 回复了你的「%s」" % (
+                            u.get("name") or "有人",
+                            ((post or {}).get("title") or "")[:24]),
+                        "#p=" + (item.get("postId") or ""))
+                    n += 1
+                if n:
+                    print("   [mention] 回复 %s 通知了 %d 人" % (item.get("id"), n),
+                          flush=True)
+            except Exception:
+                traceback.print_exc()
+            return self._ok(reply=item)
+
+        return self._err("not found", 404)
+
+    # ---------------------------------------------------------------- API: DELETE
+    def _api_delete(self, path, q):
+        if path == "/api/post":
+            u = self._need_user()
+            if not u:
+                return None
+            aa = resolve_admin(self._admin_token())
+            role = aa["role"] if aa else acct.role_of(u["name"])
+            ok, err = fm.delete_post(q.get("id", ""), u["id"], role)
+            if not ok:
+                return self._err(err, 403 if "无权" in err else 404)
+            return self._ok()
+
+        if path == "/api/chat/message":
+            u = self._need_user()
+            if not u:
+                return None
+            mid = q.get("id", "")
+            if not mid:
+                return self._err("缺少 id")
+            # 找到这条消息属于哪个会话，确认是我的
+            conn = db_mod._connect()
+            row = conn.execute(
+                "SELECT m.sessionId FROM chat_messages m "
+                "JOIN chat_sessions s ON s.id = m.sessionId "
+                "WHERE m.id=? AND s.uid=?", (mid, u["id"])).fetchone()
+            if not row:
+                return self._err("消息不存在", 404)
+            sid = row["sessionId"]
+            db_mod.delete_chat_message(mid)
+            db_mod.touch_session(sid)
+            return self._ok(sessionId=sid)
+
+        if path == "/api/chat/session":
+            u = self._need_user()
+            if not u:
+                return None
+            sid = q.get("id", "")
+            if not sid:
+                return self._err("缺少 id")
+            ok = db_mod.delete_session(sid, u["id"])
+            if not ok:
+                return self._err("会话不存在", 404)
+            return self._ok()
+
+        if path == "/api/admin/user":
+            a = self._require_admin()
+            if not a:
+                return None
+            if a["role"] != "owner":
+                return self._err("只有站长可以删除账号", 403)
+            ok, err, name = acct.delete_user(q.get("id", ""))
+            if not ok:
+                return self._err(err, 403 if "站长" in (err or "") else 404)
+            print("   [admin] 站长删除账号 %s" % name, flush=True)
+            return self._ok(name=name)
+
+        if path == "/api/replies":
+            u = self._need_user()
+            if not u:
+                return None
+            aa = resolve_admin(self._admin_token())
+            role = aa["role"] if aa else acct.role_of(u["name"])
+            ok, err = fm.delete_reply(q.get("id", ""), q.get("rid", ""), u["id"], role)
+            if not ok:
+                return self._err(err, 403 if "无权" in err else 404)
+            return self._ok()
+
+        return self._err("not found", 404)
+
+
+# ---------------------------------------------------------------- main
+def port_free(port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def pick_port():
+    """固定端口 + --port 覆盖，不做顺延。返回 (port, err)"""
+    port = FIXED_PORT
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):
+        if a == "--port" and i + 1 < len(argv):
+            try:
+                port = int(argv[i + 1])
+            except ValueError:
+                return None, "端口号不合法"
+        elif a.startswith("--port="):
+            try:
+                port = int(a.split("=", 1)[1])
+            except ValueError:
+                return None, "端口号不合法"
+
+    if not port_free(port):
+        return None, "端口 %d 已被占用" % port
+    return port, None
+
+
+def main():
+    fm.ensure_dirs()
+    acct.ensure_dirs()
+    ensure_upload_dir()
+
+    port, err = pick_port()
+    if port is None:
+        print()
+        print("  [ERROR] " + err)
+        if "占用" in (err or ""):
+            print("          多半是已经有一个 AnStudy 在跑了。")
+            print("          查一下： netstat -ano | findstr :%d" % FIXED_PORT)
+            print("          关掉旧的再启动；端口不能换，frp 指向的就是 %d。" % FIXED_PORT)
+        print()
+        try:
+            input("  按回车退出…")
+        except EOFError:
+            pass
+        return
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    users = acct.load_users()
+    print()
+    print("  ============================================")
+    print("    AnStudy  学习论坛")
+    print("  ============================================")
+    print("    Page    : " + os.path.join(WEB_DIR, HOME))
+    print("    Data    : " + fm.DATA_DIR)
+    print("    Accounts: " + acct.USERS_FILE + "  (%d 个)" % len(users))
+    print("    Owner   : " + acct.owner_name() + "   (站长，可进后台)")
+    print("    Admins  : " + (", ".join(acct.admins()) or "(未配置)"))
+    ai_state = "已配置" if ai.is_configured() else "未配置 (在后台「AI 设置」填 Key)"
+    mail = "configured" if acct.mail_configured() else "未配置 (看 mail_config.json)"
+    print("    Email   : " + mail)
+    print("    AI      : 智谱 " + ai_state + "  模型 " + ", ".join(ai.load_config().get("models") or []))
+    print("    Local   : http://127.0.0.1:%d/%s" % (port, HOME))
+    print("    FRP     : frp 本地端口需指向 %d（固定，不会自动换端口）" % port)
+    print()
+    print("    输入 stop 回车退出")
+    print("  --------------------------------------------")
+    print()
+
+    try:
+        while True:
+            try:
+                line = input()
+            except EOFError:
+                # stdin 被关闭（后台运行 / 管道拉起）时不要退出，
+                # 否则没人看着的进程会立刻停掉，frp 就断线了
+                print("    stdin closed - server keeps running. Ctrl+C to stop.", flush=True)
+                while True:
+                    time.sleep(3600)
+            except KeyboardInterrupt:
+                break
+            if (line or "").strip().lower() in ("stop", "q", "quit", "exit"):
+                break
+    finally:
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()

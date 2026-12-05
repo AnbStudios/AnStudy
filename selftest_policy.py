@@ -1,0 +1,91 @@
+# -*- coding: utf-8 -*-
+"""AnStudy - 内容策略回归：命中娱乐/游戏词必须被拒，学习内容必须放行"""
+import json
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+# 端口固定 8921；可用环境变量 ASS_BASE 覆盖
+import os
+BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
+FAILS = []
+# 彩色控制台输出
+sys.path.insert(0, r"D:\dsh\xxwz")
+import colorlog as _cl  # noqa: E402
+_cl.install()
+
+
+
+def call(method, path, body=None, token=None):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8"))
+        except Exception:
+            return e.code, {}
+    except Exception as e:
+        return 0, {"error": str(e)}
+
+
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + (("  " + str(extra)) if not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+suffix = uuid.uuid4().hex[:8]
+st, r = call("POST", "/api/auth/register",
+             {"name": "pol_" + suffix, "password": "pw123456", "email": suffix + "@example.com"})
+check("register", st == 200 and r.get("ok"), (st, r))
+tok = r.get("token")
+
+with urllib.request.urlopen(BASE + "/forum.html", timeout=8) as resp:
+    html = resp.read().decode("utf-8")
+check("policy injected", "window.CONTENT_POLICY" in html)
+
+BLOCKED = [
+    ("标题含游戏", {"title": "一起打游戏吧", "body": "正常正文"}),
+    ("标题含开黑", {"title": "今晚开黑", "body": "正常正文"}),
+    ("正文含摸鱼", {"title": "学习笔记", "body": "今天先摸鱼一会儿"}),
+    ("标签含游戏", {"title": "学习笔记", "body": "正常正文", "tags": "游戏, 数学"}),
+    ("英文 game", {"title": "my game review", "body": "normal body"}),
+    ("英文 minecraft", {"title": "note", "body": "I played Minecraft today"}),
+]
+for label, payload in BLOCKED:
+    st, r = call("POST", "/api/post", payload, token=tok)
+    check("reject " + label, st == 400 and not r.get("ok"), (st, r))
+
+created = []
+ALLOWED = [
+    ("数学", {"title": "向量点积的几何意义", "body": "把 b 投影到 a 上，长度乘 |a|。", "tags": "线代, 几何", "category": "math"}),
+    ("英语", {"title": "长难句拆解练习", "body": "从句套从句时先找主干。", "tags": "英语", "category": "lang"}),
+]
+for label, payload in ALLOWED:
+    st, r = call("POST", "/api/post", payload, token=tok)
+    check("allow " + label, st == 200 and r.get("ok"), (st, r))
+    if r.get("ok"):
+        created.append(r["post"]["id"])
+
+if created:
+    pid = created[0]
+    st, r = call("POST", "/api/replies", {"id": pid, "body": "补充：点积为 0 说明垂直"}, token=tok)
+    check("allow normal reply", st == 200, (st, r))
+    st, r = call("POST", "/api/replies", {"id": pid, "body": "这个游戏我也玩过"}, token=tok)
+    check("reject reply", st == 400, (st, r))
+    st, r = call("POST", "/api/post/update", {"id": pid, "body": "改成聊游戏"}, token=tok)
+    check("reject edit", st == 400, (st, r))
+
+for pid in created:
+    call("DELETE", "/api/post?id=" + pid, token=tok)
+
+print()
+print("FAILED: %d" % len(FAILS))
+sys.exit(1 if FAILS else 0)

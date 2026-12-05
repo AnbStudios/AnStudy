@@ -1,0 +1,82 @@
+name: tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install optional deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install pycryptodome Pillow
+
+      - name: Prepare config
+        shell: pwsh
+        run: |
+          # 测试需要一份 ai_config.json 存在，但不调用真实模型。
+          # 用示例文件顶上，api_key 留空 —— 需要模型的套件会自己跳过。
+          Copy-Item ai_config.example.json ai_config.json
+
+      - name: Start server
+        shell: pwsh
+        run: |
+          Start-Process -FilePath python -ArgumentList 'serve.py' `
+            -RedirectStandardOutput server.log -RedirectStandardError server.err -WindowStyle Hidden
+          # 等端口起来
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            try {
+              $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8921/api/site' -TimeoutSec 2 -UseBasicParsing
+              if ($r.StatusCode -eq 200) { Write-Host "server up"; exit 0 }
+            } catch {}
+          }
+          Get-Content server.err -ErrorAction SilentlyContinue
+          throw "server did not start"
+
+      - name: Run suites
+        shell: pwsh
+        run: |
+          # 只跑不需要真实模型 Key 的套件。
+          # 需要模型的（ai_tools / ai365 / ai_cache / chat_history / tutor）
+          # 在没有 Key 时应当自行跳过而不是失败。
+          $suites = @(
+            'selftest', 'selftest_policy', 'selftest_db', 'selftest_guard',
+            'selftest_username', 'selftest_handle', 'selftest_topbar',
+            'selftest_profile', 'selftest_security', 'selftest_files',
+            'selftest_color', 'selftest_markdown', 'selftest_optimize',
+            'selftest_web', 'selftest_notify', 'selftest_features',
+            'selftest_grade', 'selftest_provider', 'selftest_adminlog'
+          )
+          $failed = @()
+          foreach ($s in $suites) {
+            Write-Host "=== $s ==="
+            python "$s.py"
+            if ($LASTEXITCODE -ne 0) { $failed += $s }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "FAILED: $($failed -join ', ')"
+            exit 1
+          }
+          Write-Host "all suites passed"
+
+      - name: Stop server
+        if: always()
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+            Where-Object { $_.CommandLine -match 'serve\.py' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          if (Test-Path server.log) { Get-Content server.log -Tail 40 }

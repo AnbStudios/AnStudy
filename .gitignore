@@ -1,0 +1,79 @@
+# ============================================================
+#  AnStudy — .gitignore
+#
+#  原则：宁可多排除。以下任意一类进了版本库都会出事：
+#    - 数据库/SQLite 文件    → 含真实用户账号和密码哈希
+#    - uploads/              → 用户上传的图片视频
+#    - ai_config.json        → 含 AI API Key
+#    - admin*.json           → 含站长名单
+#    - *.log                 → 含请求日志（可能是别人的 IP 和行为）
+# ============================================================
+
+# ---------------- 数据（最要紧）----------------
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# 用户上传的媒体和附件
+uploads/
+
+# ---------------- 配置与密钥 ----------------
+# AI 配置（含 api_key）。仓库里只放示例文件
+ai_config.json
+# 示例文件要提交，否则别人 clone 下来不知道要配什么
+!ai_config.example.json
+
+# 管理员名单、后台密钥
+admins.json
+admin_key.json
+*.key
+token.txt
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# ---------------- Python ----------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---------------- 日志与临时文件 ----------------
+*.log
+logs/
+# 附件上传过程中的临时文件（.attach-*）
+.attach-*
+# 测试/调试产物
+_check.js
+_md_src.js
+*.bak
+*.tmp
+*.temp
+~$*
+
+# ---------------- 编辑器 / 系统 ----------------
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------- 其他 ----------------
+# 本地导出的备份
+exports/
+*.zip
+!assets/*.zip

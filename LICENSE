@@ -1,0 +1,56 @@
+GNU AFFERO GENERAL PUBLIC LICENSE
+Version 3, 19 November 2007
+
+Copyright (C) 2026 AnxueP (AxP Studio)
+
+AnStudy is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+AnStudy is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+------------------------------------------------------------------------
+Full license text
+------------------------------------------------------------------------
+
+The complete text of the GNU Affero General Public License, version 3,
+is too long to be reproduced here in environments where fetching it is
+not possible. It is available at:
+
+    https://www.gnu.org/licenses/agpl-3.0.txt
+    https://opensource.org/licenses/AGPL-3.0
+
+GitHub also recognizes this project as AGPL-3.0 from the "License"
+field in README and from this file's first line.
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+------------------------------------------------------------------------
+What AGPL-3.0 means for you, in short
+------------------------------------------------------------------------
+
+This is not legal advice — read the full license for the definitive terms.
+
+  You MAY:
+    - Use AnStudy for any purpose, including commercially
+    - Modify it however you like
+    - Distribute your modified version
+
+  You MUST:
+    - Keep this license and the copyright notice
+    - Make the source available to anyone who interacts with it over a
+      network (this is the key difference from GPL-3.0)
+
+  You MAY NOT:
+    - Hold the author liable for any damages
+    - Re-license it under terms that remove these freedoms
+
+The "network" clause is the whole point of AGPL: if you run a modified
+AnStudy as a public service, you have to publish your changes.

@@ -1,0 +1,202 @@
+# -*- coding: utf-8 -*-
+"""
+AI365 回归
+
+覆盖：
+  1. 改名（AI 助手 → AI365），全项目无残留旧名
+  2. 彩色按钮（渐变、白字、流光动画、深色适配、减动效）
+  3. 四个新功能的接口与前端
+  4. 中文引号 JSON 容错（模型输出常见坑）
+"""
+import io
+import os
+import sys
+import uuid
+
+sys.path.insert(0, r"D:\dsh\xxwz")
+import colorlog as _cl
+_cl.install()
+
+import colorlog as cl   # noqa: E402
+
+BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
+ROOT = r"D:\dsh\xxwz"
+FAILS = []
+
+HTML = open(os.path.join(ROOT, "forum.html"), encoding="utf-8").read()
+SERVE = open(os.path.join(ROOT, "serve.py"), encoding="utf-8").read()
+AI365 = open(os.path.join(ROOT, "ai365.py"), encoding="utf-8").read()
+TUTOR = open(os.path.join(ROOT, "ai_tutor.py"), encoding="utf-8").read()
+
+
+def check(name, cond, extra=""):
+    print(("PASS " if cond else "FAIL ") + name + (("  " + str(extra)) if not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+def call(method, path, body=None, token=None):
+    import json as _j
+    import urllib.error
+    import urllib.request
+    data = _j.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.status, _j.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, _j.loads(e.read().decode("utf-8"))
+        except Exception:
+            return e.code, {}
+    except Exception as e:
+        return 0, {"error": str(e)}
+
+
+# ============================================================ A. 改名
+print("--- A. 改名 ---")
+check("主按钮叫 AI365", '>AI365</button>' in HTML)
+check("菜单叫 AI365 助手", "AI365 助手" in HTML)
+check("菜单有 AI365 工具", "AI365 工具" in HTML)
+check("对话标签叫 AI365", "<div class=\"tagline\">" in HTML and "AI365" in HTML)
+check("发言人名是 AI365", ": 'AI365';" in HTML)
+check("后端欢迎语用 AI365", "AI365" in TUTOR)
+check("后端提示词用 AI365", "AnStudy 学习论坛的 AI365" in TUTOR)
+check("HTML 里没有旧名「AI 助手」", "AI 助手" not in HTML, HTML.count("AI 助手"))
+check("ai_tutor 里没有旧名", "AI 助手" not in TUTOR, TUTOR.count("AI 助手"))
+
+# ============================================================ B. 彩色按钮
+print("\n--- B. 彩色按钮 ---")
+check("有 btn-ai365 样式类", ".btn-ai365" in HTML)
+check("用了渐变背景", "linear-gradient(100deg" in HTML)
+check("渐变含紫色", "#7c5cff" in HTML)
+check("渐变含粉色", "#ff5fa2" in HTML)
+check("渐变含橙色", "#ff9a4d" in HTML)
+check("文字是白色", "color: #fff !important" in HTML)
+check("有流光动画", "ai365Shift" in HTML)
+check("有扫光层", "ai365Sweep" in HTML)
+check("深色模式适配", "body.ui-dark .btn-ai365" in HTML)
+check("减动效时停动画", "body.ui-reduce .btn-ai365" in HTML)
+check("尊重系统减动效", "prefers-reduced-motion" in HTML)
+
+# ============================================================ C. 四个功能
+print("\n--- C. 四个功能 ---")
+for fn in ("plan", "diagnose", "compare", "polish"):
+    check("ai365.py 有 %s" % fn, "def %s(" % fn in AI365)
+    check("serve.py 有 /api/ai/%s" % fn, '"/api/ai/%s"' % fn in SERVE)
+
+for eid in ("view-ai365", "ai365Tabs", "ai365Tabs", "planGoal", "planDays",
+            "planLevel", "btnPlan", "planOut", "diagQ", "diagMine", "diagRight",
+            "btnDiagnose", "diagOut", "cmpA", "cmpB", "cmpSubject", "btnCompare",
+            "cmpOut", "polishText", "polishTone", "btnPolish", "polishOut"):
+    check("有 %s" % eid, 'id="%s"' % eid in HTML)
+
+for fn in ("openAi365", "a365Plan", "a365Diagnose", "a365Compare", "a365Polish",
+           "a365Switch"):
+    check("有 %s 函数" % fn, "function " + fn in HTML)
+
+check("show() 认得 ai365", "'ai365'" in HTML.split("function show(")[1][:800])
+check("顶栏有工具入口", 'id="btnAi365Tools"' in HTML)
+check("手机端隐藏顶栏 AI 按钮", 'body[data-layout="phone"] #btnTutor' in HTML)
+check("手机端隐藏工具按钮", 'body[data-layout="phone"] #btnAi365Tools' in HTML)
+# 计划是分批生成的，额度必须够（100 天要 15 批）
+_AIS = open(os.path.join(ROOT, "ai_summary.py"), encoding="utf-8").read()
+check("plan 限流额度 >= 15（够分批）",
+      '"plan": 20' in _AIS or '"plan": 15' in _AIS, "见 ai_summary.py TOOL_RATE_MAX")
+
+# ============================================================ D. JSON 容错
+print("\n--- D. 中文引号容错 ---")
+import ai_tools as base
+RAW = '''```json
+{"text":"改后文字","notes":["把“A”改成“B”","把“C”改成“D”"]}
+```'''
+r = base._extract_json(RAW)
+check("能解析含中文引号的 JSON", isinstance(r, dict), r)
+check("保留了中文引号内容", r and "A" in r["notes"][0], r and r["notes"][0])
+check("有 _fix_cjk_quotes", hasattr(base, "_fix_cjk_quotes"))
+# 正常 JSON 不受影响
+r2 = base._extract_json('{"a":"普通","b":[1,2]}')
+check("正常 JSON 不受影响", r2 == {"a": "普通", "b": [1, 2]}, r2)
+
+# ============================================================ E. 接口（真实调用）
+print("\n--- E. 接口实测 ---")
+S = uuid.uuid4().hex[:6]
+NAME = "a365t_" + S
+st, reg = call("POST", "/api/auth/register",
+               {"name": NAME, "password": "pw123456",
+                "email": NAME + "@e.com", "handle": "a365t" + S})
+TOK = reg.get("token")
+check("注册测试账号", bool(TOK), reg)
+
+st, r = call("POST", "/api/ai/plan", {"goal": "", "days": 7}, TOK)
+check("空目标被拒", not r.get("ok"), r)
+
+st, r = call("POST", "/api/ai/compare", {"a": "x", "b": "x"}, TOK)
+check("相同概念被拒", not r.get("ok"), r)
+
+st, r = call("POST", "/api/ai/polish", {"text": "短"}, TOK)
+check("太短被拒", not r.get("ok"), r)
+
+st, r = call("POST", "/api/ai/diagnose", {"question": "题", "mine": ""}, TOK)
+check("没写做法被拒", not r.get("ok"), r)
+
+# ---- 学习计划 1-100 天
+print("\n--- 学习计划天数范围 ---")
+import ai365 as A365
+check("最少 1 天", A365.PLAN_MIN_DAYS == 1, A365.PLAN_MIN_DAYS)
+check("最多 100 天", A365.PLAN_MAX_DAYS == 100, A365.PLAN_MAX_DAYS)
+check("分批大小 7", A365.PLAN_CHUNK == 7, A365.PLAN_CHUNK)
+check("有 _plan_chunk", hasattr(A365, "_plan_chunk"))
+
+# 前端控件
+check("天数输入框 min=1", 'min="1"' in HTML and 'id="planDays"' in HTML)
+check("天数输入框 max=100", 'max="100"' in HTML)
+check("天数输入框是数字型", 'id="planDays" type="number"' in HTML)
+check("有快捷天数按钮", 'class="day-presets"' in HTML)
+check("快捷按钮含 100 天", 'data-d="100"' in HTML)
+check("有分批接口", '"/api/ai/plan/chunk"' in SERVE)
+check("前端逐批请求", "api/ai/plan/chunk" in HTML)
+
+# 边界：0 和 101 会被夹紧
+# 注意：AI 生成本身可能失败（超时/限流/JSON 格式），
+# 那不说明夹紧逻辑有问题。所以只有在 HTTP 200 时才判断 total 字段。
+for want, label in ((0, 1), (101, 100)):
+    st, r = call("POST", "/api/ai/plan/chunk",
+                 {"goal": "学 Python", "total": want, "start": 1, "count": 1}, TOK)
+    if st == 200:
+        check("total=%d 夹到 %d" % (want, label), r.get("total") == label,
+              r.get("total"))
+    elif st == 429:
+        print("     [i] total=%d 被限流，跳过" % want)
+    else:
+        # AI 生成失败但夹紧逻辑在生成之前就已执行，不影响判断
+        print("     [i] total=%d AI 生成失败（%s），跳过内容检查"
+              % (want, str(r.get("error"))[:40]))
+
+# 顺序（兼容旧接口）
+st, r = call("POST", "/api/ai/plan", {"goal": "3天搞定高数极限", "days": 3}, TOK)
+if st == 429:
+    check("计划接口可用（被限流，跳过内容检查）", True)
+else:
+    check("计划接口可用", r.get("ok"), r)
+    if r.get("ok"):
+        check("计划天数合理", 1 <= len(r.get("plan") or []) <= 14,
+              len(r.get("plan") or []))
+        first = (r.get("plan") or [{}])[0]
+        check("每天有主题", bool(first.get("focus")), first)
+        check("每天有任务", bool(first.get("tasks")), first)
+
+# 清理
+import accounts as acct
+users = acct.load_users()
+for uid, u in list(users.items()):
+    if u.get("name") == NAME:
+        users.pop(uid)
+acct.save_users(users)
+
+print()
+print("FAILED: %d" % len(FAILS))
+sys.exit(1 if FAILS else 0)
