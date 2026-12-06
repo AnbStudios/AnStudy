@@ -187,7 +187,13 @@ xxwz/
 
 ## Quick Start
 
-**Requirements:** Python 3.9+ on Windows (Linux/macOS work for the server; the launcher scripts are Windows-only).
+**Requirements:** Python 3.9 or newer. Works on Windows, Linux and macOS — the
+server itself is portable, and `launch.py` picks the right interpreter per
+platform (`.venv\Scripts\python.exe` on Windows, `.venv/bin/python` elsewhere,
+then `python.exe`/`py.exe` or `python3`/`python` from `PATH`).
+
+The only Windows-only piece is `.启动论坛.bat`: it is a cmd batch file, so it
+can only be double-clicked on Windows. Every other entry point runs anywhere.
 
 Double-click to launch, or run from a terminal:
 
@@ -273,7 +279,8 @@ Most suites start or use a running server on `http://127.0.0.1:8921`. Point them
 
 ## Known Limitations
 
-- **Windows-first tooling** — launcher scripts target Windows; the server itself is portable
+- **Only `.启动论坛.bat` is Windows-only** — it is a cmd batch file. The server,
+  `launch.py` and the `.start.*` scripts are cross-platform
 - **Single process, single port** — no TLS, no clustering built in
 - **Local AI needs Ollama** — the local engine requires Ollama running with the configured model pulled
 - **One search provider** — web search uses a single public search page

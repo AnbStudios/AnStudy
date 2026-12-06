@@ -286,8 +286,24 @@ check("md-ol 有 padding-left", ".md-ol {" in CSS and "padding-left: 24px" in CS
 check("list-style 是 decimal", "list-style-type: decimal" in CSS)
 check("嵌套列表有缩进", ".md-ol .md-ol" in CSS or ".md-ol .md-ul" in CSS)
 
-# ============================================================ H. 整体
-print("\n--- H. 整体 ---")
+# ============================================================ H. 1.1.1. 问题
+print("\n--- H. 单项有序列表转小标题 ---")
+# AI 常把「1. 制造过程：」当标题写，后面跟 - 列表。
+# 渲染出来是几个独立 <ol>，每个都从 1 开始（截图里看到的 1.1.1.）。
+check("有 resolveHeadingLists", "function resolveHeadingLists" in JS)
+check("renderMarkdown 里调用了", "html = resolveHeadingLists(html)" in JS)
+check("有 .md-subhead 样式", ".md-subhead" in CSS)
+# 三条判据都要在代码里
+check("判据1：只有 1 个 li", "lis.length !== 1" in JS)
+check("判据2：冒号或短文本", "/[:：]$/.test(txt)" in JS)
+check("判据3：后面紧跟 ul", "nxt.tagName !== 'UL'" in JS)
+# 用 DOMParser 而不是正则改 HTML（正则处理嵌套标签会打坏结构）
+check("用 DOMParser 处理", "new DOMParser()" in JS)
+check("没有改用正则替换 ol", not re.search(r"\.replace\([^)]*<ol", JS),
+      "正确性靠 DOM 解析，不靠正则")
+
+# ============================================================ I. 整体
+print("\n--- I. 整体 ---")
 check("JS 大括号平衡", JS.count("{") == JS.count("}"),
       (JS.count("{"), JS.count("}")))
 check("CSS 大括号平衡", CSS.count("{") == CSS.count("}"),

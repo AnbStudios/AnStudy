@@ -1864,6 +1864,19 @@
   .u-badges { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
   .u-badges span { font-size: 13px; line-height: 1; }
 
+  /* ---------------- 小标题（1 项列表转成标题） ---------------- */
+  /* AI 常把「1. 制造过程：」写成列表项，渲染后是只有一个 <li> 的 ol，
+     屏幕上连着出现好几个「1.」。JS 的 resolveHeadingLists 会把它转成这个。 */
+  .md-subhead {
+    margin: 18px 0 7px;
+    font-size: 16.5px; font-weight: 800; color: var(--ink);
+    line-height: 1.5;
+    padding-left: 10px;
+    border-left: 3px solid var(--accent);
+  }
+  .md-subhead:first-child { margin-top: 0; }
+  body.ui-dark .md-subhead { color: #e8eefc; }
+
   /* ---------------- Mermaid 图 ---------------- */
   /* 超宽图横向滚动，而不是撑破布局 */
   .md-mermaid {
@@ -5816,6 +5829,52 @@ vague | adj. 模糊的"></textarea>
     });
   }
 
+  // 把「只有 1 项、且后面紧跟 ul」的有序列表转成小标题。
+  //
+  // 为什么需要：
+  //   AI 很爱这么写
+  //       1. 制造过程：
+  //       - 要点一
+  //       - 要点二
+  //       1. 历史发展：
+  //       - ...
+  //  这在 Markdown 里合法（三个独立列表），但浏览器给每个 <ol> 重新
+  //  编号，屏幕上就是三个「1.」。
+  //
+  // 判据三条同时满足才改（保守，避免误伤真正的列表）：
+  //   1. <ol> 里只有 1 个 <li>
+  //   2. 文字以冒号结尾，或很短（≤ 30 字，像标题而不是条目）
+  //   3. 紧接着就是一个 <ul>
+  function resolveHeadingLists(html) {
+    if (!html || html.indexOf('<ol') < 0) return html;
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(
+        '<div id="__r">' + html + '</div>', 'text/html');
+    } catch (e) {
+      return html;
+    }
+    const root = doc.getElementById('__r');
+    if (!root) return html;
+
+    let changed = 0;
+    for (const ol of Array.from(root.querySelectorAll('ol.md-ol'))) {
+      const lis = ol.querySelectorAll(':scope > li');
+      if (lis.length !== 1) continue;                 // 判据 1
+      const txt = (lis[0].textContent || '').trim();
+      if (!/[:：]$/.test(txt) && txt.length > 30) continue;   // 判据 2
+      const nxt = ol.nextElementSibling;
+      if (!nxt || nxt.tagName !== 'UL') continue;     // 判据 3
+
+      const h = doc.createElement('div');
+      h.className = 'md-subhead';
+      h.innerHTML = lis[0].innerHTML.replace(/[:：]\s*$/, '');
+      ol.replaceWith(h);
+      changed++;
+    }
+    return changed ? root.innerHTML : html;
+  }
+
   function renderMarkdown(src) {
     if (!src) return '';
     let text = String(src).replace(/\r\n?/g, '\n');
@@ -6029,6 +6088,9 @@ vague | adj. 模糊的"></textarea>
     let html = out.join('\n');
     // 还原占位块
     html = html.replace(/\u0001B(\d+)B\u0001/g, (_, n) => blocks[Number(n)] || '');
+    // 后处理：把「单项有序列表 + 紧跟 ul」转成小标题
+    // （AI 常把「1. 制造过程：」当标题写，渲染后会出现好几个 1.）
+    try { html = resolveHeadingLists(html); } catch (e) {}
     return html;
   }
 

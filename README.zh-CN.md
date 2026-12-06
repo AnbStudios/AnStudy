@@ -189,7 +189,12 @@ xxwz/
 
 ## 快速开始
 
-**环境要求：** Windows + Python 3.9 以上（服务端本身跨平台，但启动脚本是 Windows 专用的）。
+**环境要求：** Python 3.9 以上。Windows、Linux、macOS 都能跑 —— 服务端本身可移植，
+`launch.py` 会按平台挑解释器（Windows 找 `.venv\Scripts\python.exe`，
+其他平台找 `.venv/bin/python`，最后退回 `PATH` 里的 `python.exe`/`py.exe` 或 `python3`/`python`）。
+
+唯一只能在 Windows 上用的是 `.启动论坛.bat`：它是 cmd 批处理文件，只能双击运行。
+其余入口三个系统都能跑。
 
 双击启动，或者在命令行里跑：
 
@@ -277,7 +282,7 @@ python cleanup_test_data.py --apply   :: 清理测试账号（默认只做 dry-r
 
 ## 已知限制
 
-- **启动脚本是 Windows 专用的** —— 服务端本身可移植，但 `.bat` 和 `launch.py` 里的查找逻辑是按 Windows 写的
+- **只有 `.启动论坛.bat` 是 Windows 专用的** —— 它是 cmd 批处理文件。服务端、`launch.py` 和 `.start.*` 系列都是跨平台的
 - **单进程单端口** —— 没有内置 TLS，也没有多进程模式
 - **本地 AI 需要 Ollama** —— 本地引擎要求 Ollama 正在运行且已拉取对应模型
 - **联网搜索只有一个源** —— 用的是单个公开搜索页面，会被限流
