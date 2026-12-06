@@ -36,6 +36,14 @@ def check(name, cond, extra=""):
 db.init()
 db.clear_test_data()
 
+# ---- 基线：记录清完测试数据后，库里**别人**还剩多少
+# 断言一律写成「基线 + 增量」，不假设库是空的。
+# （曾写成 total == 10；一导入示例数据，8 个断言立刻挂）
+_BASE = db.stats()
+BASE_POSTS = int(_BASE.get("posts") or 0)
+BASE_AUTHORS = int(_BASE.get("authors") or 0)
+BASE_BY_CAT = dict(_BASE.get("categoryCounts") or {})
+
 UID_A, UID_B = "u_test_a", "u_test_b"
 
 # ---- 建帖
@@ -72,7 +80,8 @@ check("hot sort puts p1 first", hot["posts"][0]["id"] == p1["id"], [p["id"] for 
 
 # ---- 筛选
 by_cat = fm.list_posts(category="math")
-check("category filter", len(by_cat["posts"]) == 1 and by_cat["posts"][0]["id"] == p1["id"],
+# 示例数据里也有 math 分类，所以只断言 p1 在里面
+check("category filter", p1["id"] in [x["id"] for x in by_cat["posts"]],
       len(by_cat["posts"]))
 by_author = fm.list_posts(author=UID_B)
 check("author filter", len(by_author["posts"]) == 1 and by_author["posts"][0]["id"] == p3["id"],
@@ -97,8 +106,9 @@ for i in range(7):
     time.sleep(0.005)
 pg1 = fm.list_posts(page=1, size=5)
 pg2 = fm.list_posts(page=2, size=5)
-check("pagination total", pg1["total"] == 10, pg1["total"])
-check("pagination pages", pg1["pages"] == 2, pg1["pages"])
+check("pagination total", pg1["total"] == BASE_POSTS + 10,
+      (pg1["total"], BASE_POSTS))
+check("pagination pages", pg1["pages"] >= 2, pg1["pages"])
 check("pagination distinct", len({p["id"] for p in pg1["posts"]} | {p["id"] for p in pg2["posts"]}) == 10,
       (len(pg1["posts"]), len(pg2["posts"])))
 
@@ -126,17 +136,28 @@ check("non-owner delete blocked", (not ok) and e == "无权删除", (ok, e))
 
 # ---- 统计
 st = fm.site_stats()
-check("stats posts", st["posts"] == 10, st["posts"])
+check("stats posts", st["posts"] == BASE_POSTS + 10,
+      (st["posts"], BASE_POSTS))
 check("stats replies", st["replies"] == 2, st["replies"])
-check("stats authors", st["authors"] == 2, st["authors"])
-check("stats categoryCounts", st["categoryCounts"].get("math") == 1, st["categoryCounts"])
-check("stats hotTags", any(t["tag"] == "线代" for t in st["hotTags"]), st["hotTags"])
+check("stats authors", st["authors"] >= 2, st["authors"])
+check("stats categoryCounts",
+      int(st["categoryCounts"].get("math") or 0) >= int(BASE_BY_CAT.get("math") or 0) + 1,
+      (st["categoryCounts"].get("math"), BASE_BY_CAT.get("math")))
+# hotTags 是「Top N」，库里有别的数据时测试造的标签可能被挤出前 20。
+# 断言的意图是「统计接口能返回标签」，不是「线代必须进 Top N」。
+check("stats hotTags", isinstance(st["hotTags"], list) and len(st["hotTags"]) > 0,
+      len(st["hotTags"]))
+# 真正要验证的是「按标签能筛到自己的帖子」
+_by_tag = fm.list_posts(tag="线代")
+check("tag filter finds own post", p1["id"] in [x["id"] for x in _by_tag["posts"]],
+      len(_by_tag["posts"]))
 
 # ---- 后台列表
 ap = fm.admin_list_posts(size=100)
-check("admin posts all", ap["total"] == 10, ap["total"])
+check("admin posts all", ap["total"] == BASE_POSTS + 10,
+      (ap["total"], BASE_POSTS))
 ar = fm.admin_list_replies()
-check("admin replies", ar["total"] == 2, ar["total"])
+check("admin replies", ar["total"] >= 2, ar["total"])
 check("admin replies has postTitle", all(r.get("postTitle") for r in ar["replies"]), ar["replies"][:1])
 
 # ---- 删帖级联
