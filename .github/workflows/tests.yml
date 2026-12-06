@@ -33,20 +33,44 @@ jobs:
       - name: Prepare config
         shell: pwsh
         run: |
-          Copy-Item ai_config.example.json ai_config.json
-          # 明确关掉 AI，避免审核超时拖慢 CI
-          $j = Get-Content ai_config.json -Raw | ConvertFrom-Json
+          # 位置很重要：ai_config.json 要放在**仓库的上一级**。
+          #
+          # ai_summary.py 里 DATA_ROOT = dirname(dirname(__file__))，
+          # 因为代码在仓库根，dirname 走两次就是父目录。
+          # 原来这个步骤把配置写到仓库根（仓库根/ai_config.json），
+          # ai_summary 根本读不到，于是回退成默认值 enabled=true、无 Key。
+          # 结果 AI 审核去调模型、拿不到 Key、卡在失败路径上，
+          # 表现就是 Start server 这一步「server exited before listening」。
+          #
+          # 仓库根是 RepoRoot；父目录是它的上一级。
+          $cfg = Join-Path (Split-Path $PWD.Path -Parent) 'ai_config.json'
+          Copy-Item ai_config.example.json $cfg -Force
+          $j = Get-Content $cfg -Raw | ConvertFrom-Json
           $j.enabled = $false
-          $j | ConvertTo-Json -Depth 6 | Set-Content ai_config.json -Encoding UTF8
-          Write-Host "ai_config.json (CI): enabled=false"
+          $j | ConvertTo-Json -Depth 6 | Set-Content $cfg -Encoding UTF8
+
+          Write-Host "ai_config.json -> $cfg"
+          Write-Host "enabled = $((Get-Content $cfg -Raw | ConvertFrom-Json).enabled)"
+          # 顺便确认 ai_summary 真的会读这个文件，不然又是一场空
+          python -c "import ai_summary as ai; print('ai_summary reads:', ai.AI_CONFIG_FILE); print('enabled:', ai.load_config().get('enabled'))"
 
       - name: Start server
         shell: pwsh
         run: |
-          # 记录进程句柄：进程如果秒退，要能立刻看出来并打印它的全部输出。
-          # 原来只 Start-Process 然后轮询端口，失败时只打印 server.err ——
-          # 如果 Python 把 traceback 打在 stdout（或者根本没来得及写文件），
-          # 日志里只有一个 "server did not start"，查不出原因。
+          # 先做一遍「能不能 import」的检查。
+          # 如果模块导入阶段就炸，下面 Start-Process 只会看到一个秒退的进程，
+          # 而 traceback 可能既不在 server.log 也不在 server.err —— 那就白等了。
+          # 这一步会把真正的 traceback 直接打到 workflow 日志里。
+          Write-Host "--- preflight: import serve ---"
+          python -c "import serve; print('import ok')"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "!! import serve failed"
+            throw "serve.py cannot be imported in this environment"
+          }
+
+          Write-Host "--- preflight: python info ---"
+          python -c "import sys; print('executable:', sys.executable); print('version:', sys.version)"
+
           $p = Start-Process -FilePath python -ArgumentList 'serve.py' `
             -RedirectStandardOutput server.log -RedirectStandardError server.err `
             -WindowStyle Hidden -PassThru
@@ -60,6 +84,10 @@ jobs:
               Get-Content server.log -ErrorAction SilentlyContinue
               Write-Host "--- server.err ---"
               Get-Content server.err -ErrorAction SilentlyContinue
+              Write-Host "--- rerun in foreground to capture traceback ---"
+              # 重定向可能吞掉 traceback（比如崩溃发生在输出重定向就绪之前）。
+              # 前台再跑一次，直接拿控制台输出。
+              python serve.py 2>&1 | Select-Object -First 60
               throw "server exited before listening (see logs above)"
             }
             try {
