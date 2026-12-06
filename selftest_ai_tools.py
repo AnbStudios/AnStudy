@@ -18,7 +18,11 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as _cl
 _cl.install()
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
@@ -226,7 +230,7 @@ acct.save_users(users)
 
 # ============================================================ J. 前端
 print("\n--- J. 前端 ---")
-HTML = open(r"D:\dsh\xxwz\forum.html", encoding="utf-8").read()
+HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
 for tool in ("quiz", "cards", "keywords", "related", "translate"):
     check("前端有 %s 工具" % tool, 'data-tool="%s"' % tool in HTML)
 check("有工具箱容器", 'id="aiToolBody"' in HTML)

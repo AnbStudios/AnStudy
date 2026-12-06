@@ -19,7 +19,11 @@ import io
 import os
 import sys
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as _cl
 _cl.install()
 import colorlog as cl   # noqa: E402
@@ -27,7 +31,7 @@ import colorlog as cl   # noqa: E402
 import ai365    # noqa: E402
 import ai_tools # noqa: E402
 
-ROOT = r"D:\dsh\xxwz"
+ROOT = HERE
 HTML = io.open(os.path.join(ROOT, "forum.html"), encoding="utf-8").read()
 FAILS = []
 

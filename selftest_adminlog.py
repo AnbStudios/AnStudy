@@ -13,7 +13,11 @@ import sys
 import time
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as _cl
 _cl.install()
 
@@ -22,8 +26,8 @@ import colorlog as cl   # noqa: E402
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
 FAILS = []
 
-HTML = open(r"D:\dsh\xxwz\forum.html", encoding="utf-8").read()
-SERVE = open(r"D:\dsh\xxwz\serve.py", encoding="utf-8").read()
+HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
+SERVE = open(os.path.join(HERE, 'serve.py'), encoding="utf-8").read()
 
 
 def check(name, cond, extra=""):
@@ -189,7 +193,7 @@ check("limit 有上限", "min(limit, 800)" in SERVE)
 
 # install() 必须总是收集（控制台无颜色时也要收）
 check("install 不依赖是否上色", "use_color = _supports_color()" in
-      open(r"D:\dsh\xxwz\colorlog.py", encoding="utf-8").read())
+      open(os.path.join(HERE, 'colorlog.py'), encoding="utf-8").read())
 
 # ============================================================ 清理
 users = __import__("accounts").load_users()

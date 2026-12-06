@@ -11,7 +11,11 @@
 import os
 import sys
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as cl  # noqa: E402
 
 FAILS = []
@@ -142,13 +146,13 @@ cl._enabled = None
 
 # ============================================================ H. 接入情况
 print("\n--- H. 各文件已接入 ---")
-SERVE = open(r"D:\dsh\xxwz\serve.py", encoding="utf-8").read()
+SERVE = open(os.path.join(HERE, 'serve.py'), encoding="utf-8").read()
 check("serve.py 用了 colorlog", "import colorlog as cl" in SERVE)
 check("serve.py 安装了着色", "cl.install()" in SERVE)
 check("HTTP 日志按状态码上色", "cl.http_line" in SERVE)
 
 import glob
-scripts = [p for p in glob.glob(r"D:\dsh\xxwz\selftest*.py")]
+scripts = [p for p in glob.glob(os.path.join(HERE, 'selftest*.py'))]
 not_wired = []
 for p in scripts:
     src = open(p, encoding="utf-8").read()
@@ -156,7 +160,7 @@ for p in scripts:
         not_wired.append(os.path.basename(p))
 check("所有 selftest 都接入了着色", not not_wired, not_wired)
 
-LAUNCH = open(r"D:\dsh\xxwz\launch.py", encoding="utf-8").read()
+LAUNCH = open(os.path.join(HERE, 'launch.py'), encoding="utf-8").read()
 check("launch.py 给子进程带 FORCE_COLOR", 'env["FORCE_COLOR"] = "1"' in LAUNCH)
 
 print()

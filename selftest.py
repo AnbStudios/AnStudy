@@ -12,7 +12,7 @@ import os
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
 FAILS = []
 # 彩色控制台输出
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl  # noqa: E402
 _cl.install()
 

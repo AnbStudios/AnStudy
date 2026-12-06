@@ -12,7 +12,7 @@ ADMINS = os.path.join(ROOT, "admins.json")
 KEYFILE = os.path.join(ROOT, "admin_key.json")
 FAILS = []
 # 彩色控制台输出
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl   # noqa: E402
 import accounts as acct  # noqa: E402
 _cl.install()

@@ -27,11 +27,23 @@ import colorlog as _cl  # noqa: E402
 _cl.install()
 
 
-CANDIDATES = [
-    r"C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe",
-    "python.exe",
-    "py.exe",
-]
+# 候选解释器：先看环境变量，再退回系统 PATH。
+#
+# 不再硬编码本机路径 —— 那会把用户名和目录结构带进公开仓库，
+# 而且别人 clone 下来也找不到那个路径。
+CANDIDATES = []
+
+# DSH 自带的 Python（如果这个仓库正好跑在 DSH 环境里）
+_env_py = os.environ.get("DSH_PYTHON") or ""
+if _env_py and os.path.isfile(_env_py):
+    CANDIDATES.append(_env_py)
+
+# 仓库自己的虚拟环境
+_venv = os.path.join(HERE, ".venv", "Scripts", "python.exe")
+if os.path.isfile(_venv):
+    CANDIDATES.append(_venv)
+
+CANDIDATES += ["python.exe", "py.exe"]
 
 
 def find_python():

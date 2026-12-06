@@ -9,11 +9,12 @@
   4. 选本地但 Ollama 挂了 → 降级到云端
   5. 参数格式转换正确
 """
+import os
 import io
 import json
 import sys
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl
 _cl.install()
 

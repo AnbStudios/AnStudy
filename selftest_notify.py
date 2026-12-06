@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """测试新接口：赞踩 / 通知 / 积分 / 签到 / @提及"""
+import os
 import io
 import json
 import sys
@@ -7,7 +8,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl
 _cl.install()
 import colorlog as cl   # noqa: E402

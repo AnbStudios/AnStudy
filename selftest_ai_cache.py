@@ -12,12 +12,13 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl
 _cl.install()
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
 FAILS = []
-ADMINS = r"D:\dsh\admins.json"
+# admins.json 在项目根的上上级（和 ai_config.json 同级）
+ADMINS = os.path.join(os.path.dirname(HERE), "admins.json")
 BACKUP = None
 
 import db          # noqa: E402

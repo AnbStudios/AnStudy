@@ -12,7 +12,11 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as _cl
 _cl.install()
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
@@ -20,7 +24,7 @@ FAILS = []
 
 import accounts as acct   # noqa: E402
 
-HTML = open(r"D:\dsh\xxwz\forum.html", encoding="utf-8").read()
+HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
 
 
 def call(method, path, body=None, token=None):
@@ -241,7 +245,7 @@ check("登录用 @码 的说明", "用户码" in HTML)
 
 fmt = re.search(r"HANDLE_RE = re\.compile\(r\"\^([^\"]+)\$?\"?\)", "" or "")
 check("后端正则一致", "A-Za-z][A-Za-z0-9_]{3,19}" in open(
-    r"D:\dsh\xxwz\accounts.py", encoding="utf-8").read())
+    os.path.join(HERE, 'accounts.py'), encoding="utf-8").read())
 
 # ============================================================ 清理
 users = acct.load_users()

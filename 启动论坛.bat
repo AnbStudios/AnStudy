@@ -12,16 +12,22 @@ cd /d "%~dp0"
 
 set "PY="
 
-REM 1. The interpreter bundled with this development setup (if present)
-if exist "C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" (
-    set "PY=C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
+REM 1. Explicit override from the environment (optional)
+if defined DSH_PYTHON if exist "%DSH_PYTHON%" (
+    set "PY=%DSH_PYTHON%"
 )
 
-REM 2. Whatever is on PATH
+REM 2. A virtual environment shipped next to this script
+if not defined PY if exist "%~dp0.venv\Scripts\python.exe" (
+    set "PY=%~dp0.venv\Scripts\python.exe"
+)
+
+REM 3. Whatever is on PATH
 if not defined PY (
     where python.exe >nul 2>nul && set "PY=python.exe"
 )
-REM 3. The Windows py launcher
+
+REM 4. The Windows py launcher
 if not defined PY (
     where py.exe >nul 2>nul && set "PY=py.exe"
 )

@@ -5,7 +5,7 @@ import os
 import sys
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl
 _cl.install()
 import ai_summary as ai   # noqa: E402

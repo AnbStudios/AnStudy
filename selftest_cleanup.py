@@ -4,7 +4,11 @@ import os
 import sys
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as _cl
 _cl.install()
 import accounts as acct   # noqa: E402
@@ -56,7 +60,7 @@ before_msgs = conn.execute(
 
 # ---- 运行清理
 import subprocess
-r = subprocess.run([sys.executable, r"D:\dsh\xxwz\cleanup_test_data.py", "--apply"],
+r = subprocess.run([sys.executable, os.path.join(HERE, 'cleanup_test_data.py'), "--apply"],
                    capture_output=True, text=True, encoding="utf-8")
 print("\n" + r.stdout.strip())
 if r.returncode != 0:

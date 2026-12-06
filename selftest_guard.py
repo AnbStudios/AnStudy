@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl
 _cl.install()
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")

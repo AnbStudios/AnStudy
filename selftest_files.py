@@ -7,7 +7,11 @@ import urllib.error
 import urllib.request
 import uuid
 
-sys.path.insert(0, r"D:\dsh\xxwz")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 import colorlog as _cl
 _cl.install()
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
@@ -234,7 +238,7 @@ check("只有 PDF 时给出说明", not r.get("ok") and "附件" in (r.get("erro
 
 # ============================================================ E. 前端
 print("\n--- E. 前端 ---")
-HTML = open(r"D:\dsh\xxwz\forum.html", encoding="utf-8").read()
+HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
 for eid in ("btnPickFile", "cmpFileInput", "cmpFiles"):
     check("发帖页有 %s" % eid, 'id="%s"' % eid in HTML)
 for fn in ("renderCmpFiles", "uploadFiles", "filesHTML", "fileExt", "fmtSize"):
@@ -244,7 +248,7 @@ check("发帖提交带 files", "files: (state.cmpFiles || [])" in HTML or "files
       or "files," in HTML)
 check("附件也算「有内容」", "附件至少要有一样" in HTML)
 check("编辑时回填附件", "editPost.files" in HTML)
-check("上传返回带 readable", "readable" in open(r"D:\dsh\xxwz\serve.py",
+check("上传返回带 readable", "readable" in open(os.path.join(HERE, 'serve.py'),
                                                encoding="utf-8").read())
 
 # ============================================================ F. 模块直接测
@@ -262,7 +266,7 @@ check("净化反斜杠", att.clean_orig("C:\\x\\a.txt") == "a.txt",
 check("大小格式化", att.human_size(2048) == "2.0 KB", att.human_size(2048))
 
 # GBK 编码
-gbk_path = os.path.join(r"D:\dsh\xxwz\uploads", "_gbk_test.txt")
+gbk_path = os.path.join(os.path.join(HERE, 'uploads'), "_gbk_test.txt")
 open(gbk_path, "wb").write("中文GBK编码测试".encode("gbk"))
 ok, txt, note = att.read_text(gbk_path, ".txt")
 check("能读 GBK 文件", ok and "中文" in txt, (ok, txt[:20]))
@@ -285,8 +289,8 @@ acct.save_users(users)
 
 # 删掉本轮上传的测试文件
 used = db.all_media_names()
-for fn in os.listdir(r"D:\dsh\xxwz\uploads"):
-    p = os.path.join(r"D:\dsh\xxwz\uploads", fn)
+for fn in os.listdir(os.path.join(HERE, 'uploads')):
+    p = os.path.join(os.path.join(HERE, 'uploads'), fn)
     if fn.endswith(".bin") and fn not in used:
         try:
             os.remove(p)
