@@ -2148,6 +2148,64 @@
   .mem-form .row2 { display: flex; gap: 10px; }
   .mem-form .row2 > * { flex: 1; }
 
+  /* ---------------- 积分商店（主页右栏版） ---------------- */
+  .shop-panel { padding: 14px !important; }
+  .shop-head {
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 10px;
+  }
+  .shop-head h4 { margin: 0; font-size: 14px; }
+  .shop-head .shop-bal {
+    margin-left: auto; font-size: 11.5px; padding: 3px 9px;
+  }
+  .shop-head .shop-bal::after { content: ' 分'; font-size: 10px; opacity: .7; }
+
+  .shop-mini {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .shop-mini-empty {
+    font-size: 12px; color: var(--ink-faint); padding: 10px 2px;
+  }
+  /* 右栏一行放一个商品：图标 + 名称/价格 + 买按钮 */
+  .shop-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 6px; border-radius: 9px;
+    border: 1px solid transparent;
+    transition: background .15s;
+  }
+  .shop-row:hover { background: rgba(255,255,255,.55); }
+  body.ui-dark .shop-row:hover { background: rgba(60,80,120,.3); }
+  .shop-row.out { opacity: .45; }
+  .shop-row .ico {
+    font-size: 16px; width: 20px; text-align: center; flex: 0 0 auto;
+  }
+  .shop-row .txt { flex: 1; min-width: 0; }
+  .shop-row .nm {
+    font-size: 12.5px; font-weight: 700; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .shop-row .pr { font-size: 11px; color: #b8791a; font-weight: 700; }
+  .shop-row .pr.poor { color: var(--ink-faint); }
+  .shop-row .pr.free { color: #2f9e6a; }
+  .shop-row button {
+    flex: 0 0 auto; border: 0; cursor: pointer; font-family: inherit;
+    font-size: 11.5px; font-weight: 700; padding: 4px 10px;
+    border-radius: 7px; color: #fff;
+    background: linear-gradient(180deg, #5aa9e6, #3d7ab8);
+  }
+  .shop-row button:disabled {
+    /* 原来用 0.35 透明底 + 0.85 白字，在浅色面板上几乎看不见。
+       改成实色灰底 + 深色字，读得清又不抢眼。 */
+    background: rgba(160,175,195,.45);
+    color: var(--ink-soft);
+    cursor: not-allowed;
+  }
+  body.ui-dark .shop-row button:disabled {
+    background: rgba(90,105,130,.5); color: rgba(255,255,255,.7);
+  }
+  .shop-more { margin-top: 10px; }
+  .shop-more .btn { width: 100%; font-size: 12px !important; }
+
   /* ---------------- 积分商店 ---------------- */
   .shop-bal {
     font-size: 13px; font-weight: 700; color: var(--ink);
@@ -3923,6 +3981,20 @@
             <div class="stat"><b id="stWeek">0</b><span>本周活跃</span></div>
           </div>
         </div>
+        <!-- 积分商店：搬到主页右栏，买东西不用再跳页 -->
+        <div class="panel glass shop-panel">
+          <div class="shop-head">
+            <h4>积分商店</h4>
+            <span class="shop-bal" id="shopBalanceHome">0</span>
+          </div>
+          <div class="shop-mini" id="shopListHome">
+            <div class="shop-mini-empty">登录后可购买</div>
+          </div>
+          <div class="shop-more">
+            <button class="btn btn-sm btn-ghost" id="btnShopAll">查看全部商品</button>
+          </div>
+        </div>
+
         <div class="panel glass">
           <h4>热门标签</h4>
           <div class="chips" id="hotTags" style="margin:0"></div>
@@ -5293,7 +5365,11 @@ vague | adj. 模糊的"></textarea>
     try { updateScrollUI(); } catch (e) {}
 
     // 番茄钟在主页右栏：每次进主页都要恢复状态
-    if (v === 'list') { try { initPomoOnList(); } catch (e) {} }
+    if (v === 'list') {
+      try { initPomoOnList(); } catch (e) {}
+      // 商店也在主页右栏
+      try { loadShopHome(); } catch (e) {}
+    }
   }
   function requiresAuth() {
     if (state.me) return true;
@@ -10533,6 +10609,91 @@ vague | adj. 模糊的"></textarea>
     await loadShop();
   }
 
+  // 主页右栏的紧凑商店
+  //
+  // 和整页商店用的是同一份 shopState 数据，只是画法不同：
+  // 右栏一行一个（图标 + 名称 + 价格 + 购买）。
+  async function loadShopHome() {
+    const box = $('shopListHome');
+    if (!box) return;
+    if (!state.me) {
+      box.innerHTML = '<div class="shop-mini-empty">登录后可购买</div>';
+      const bal0 = $('shopBalanceHome');
+      if (bal0) bal0.textContent = '—';
+      return;
+    }
+    try {
+      const r = await api('/api/shop/items');
+      shopState.items = r.items || [];
+      shopState.balance = r.balance || 0;
+      shopState.owned = r.owned || {};
+      shopState.isOwner = !!r.isOwner;
+    } catch (e) {
+      box.innerHTML = '<div class="shop-mini-empty">加载失败</div>';
+      return;
+    }
+    const bal = $('shopBalanceHome');
+    // 站长余额在界面上显示 ∞ —— 他买东西本来就不扣分
+    if (bal) bal.textContent = shopState.isOwner ? '∞' : shopState.balance;
+    renderShopHome();
+  }
+
+  function renderShopHome() {
+    const box = $('shopListHome');
+    if (!box) return;
+    if (!shopState.items.length) {
+      box.innerHTML = '<div class="shop-mini-empty">商店还没上架</div>';
+      return;
+    }
+    box.innerHTML = shopState.items.map(it => {
+      const isOwner = shopState.isOwner;
+      const canAfford = isOwner || shopState.balance >= it.price;
+      const out = !!it.soldOut;
+      const owned = it.owned || 0;
+      let btn = out ? (it.kind === 'permanent' ? '已有' : '已购') : '购买';
+      const disabled = out || !canAfford;
+      const prClass = isOwner ? 'free' : (canAfford ? '' : 'poor');
+      const prText = isOwner ? '免费' : (it.price + ' 分');
+      return '<div class="shop-row' + (out ? ' out' : '') + '">' +
+        '<span class="ico">' + it.icon + '</span>' +
+        '<span class="txt">' +
+          '<div class="nm">' + esc(it.name) +
+            (owned > 0 && it.kind !== 'permanent' ? ' <small>×' + owned + '</small>' : '') +
+          '</div>' +
+          '<div class="pr ' + prClass + '">' + prText + '</div>' +
+        '</span>' +
+        '<button data-buy="' + esc(it.id) + '"' + (disabled ? ' disabled' : '') + '>' +
+          btn + '</button>' +
+      '</div>';
+    }).join('');
+    box.querySelectorAll('[data-buy]').forEach(b => {
+      b.onclick = () => buyShopItemFromHome(b.dataset.buy);
+    });
+  }
+
+  async function buyShopItemFromHome(itemId) {
+    const it = shopState.items.find(x => x.id === itemId);
+    if (!it) return;
+    const isOwner = shopState.isOwner;
+    const tip = isOwner
+      ? '（站长免单）'
+      : '（花 ' + it.price + ' 分）';
+    if (!confirm('买「' + it.name + '」' + tip + '？')) return;
+    try {
+      const r = await api('/api/shop/buy', { method: 'POST', body: { itemId: itemId } });
+      if (!r.ok) { toast(r.error || '购买失败', true); return; }
+      toast('买到「' + it.name + '」' + (r.free ? '　站长免单' : ''));
+      await loadShopHome();
+      // 如果整页商店开着，同步刷新
+      const shopView = $('view-shop');
+      if (shopView && shopView.classList.contains('active')) {
+        try { await loadShop(); } catch (e) {}
+      }
+    } catch (e) {
+      toast('购买失败', true);
+    }
+  }
+
   async function loadShop() {
     const grid = $('shopGrid');
     if (!grid) return;
@@ -10546,7 +10707,7 @@ vague | adj. 模糊的"></textarea>
       return;
     }
     const bal = $('shopBalance');
-    if (bal) bal.textContent = shopState.balance;
+    if (bal) bal.textContent = shopState.isOwner ? '∞' : shopState.balance;
     renderShop();
     renderOwned();
   }
@@ -10559,7 +10720,7 @@ vague | adj. 模糊的"></textarea>
       return;
     }
     grid.innerHTML = shopState.items.map(it => {
-      const canAfford = shopState.balance >= it.price;
+      const canAfford = shopState.isOwner || shopState.balance >= it.price;
       const owned = it.owned || 0;
       let btnLabel = '购买';
       let disabled = false;
@@ -10577,7 +10738,9 @@ vague | adj. 模糊的"></textarea>
         '<div class="shop-name">' + esc(it.name) + '</div>' +
         '<div class="shop-desc">' + esc(it.desc) + '</div>' +
         '<div class="shop-foot">' +
-          '<span class="shop-price">' + it.price + '<small>分</small></span>' +
+          '<span class="shop-price">' +
+          (shopState.isOwner ? '免费' : it.price + '<small>分</small>') +
+        '</span>' +
           tags.join(' ') +
           '<button class="btn btn-sm ' + (it.soldOut ? 'btn-ghost' : 'btn-primary') + '"' +
           ' data-buy="' + esc(it.id) + '"' + (disabled ? ' disabled' : '') + '>' +

@@ -839,6 +839,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 items=db_mod.shop_catalog(uid),
                 balance=db_mod.balance(uid) if uid else 0,
                 owned=db_mod.shop_owned(uid) if uid else {},
+                # 站长买东西不扣分，前端据此显示「免费」和 ∞
+                isOwner=db_mod.is_owner_uid(uid) if uid else False,
             )
 
         if path == "/api/flashcard/list":
@@ -2793,10 +2795,33 @@ def pick_port():
     return port, None
 
 
+def _install_owner_resolver():
+    """
+    把「这个 uid 是不是站长」的判断装进 db 模块。
+
+    db.py 是底层，不能反过来 import accounts（会成环），
+    所以由这里注入。判定依据是 accounts.owner_name()，
+    不硬编码用户名 —— 站长是配置项，改名/换人以后要跟着变。
+    """
+    def _is_owner(uid):
+        if not uid:
+            return False
+        owner = (acct.owner_name() or "").strip()
+        if not owner:
+            return False
+        # 按 uid 反查用户名（用户表在 accounts 里，不在 sqlite）
+        for u in acct.load_users().values():
+            if u.get("id") == uid:
+                return (u.get("name") or "").lower() == owner.lower()
+        return False
+    db_mod.set_owner_resolver(_is_owner)
+
+
 def main():
     fm.ensure_dirs()
     acct.ensure_dirs()
     ensure_upload_dir()
+    _install_owner_resolver()
 
     port, err = pick_port()
     if port is None:

@@ -1138,7 +1138,7 @@ def clear_test_data(extra_prefixes=()):
 
     为什么不能直接用 clear_all()：
       它删整张表。测试拿它当清理，每次跑测试都会抹掉真实用户的帖子。
-      这和「按非 AnxueP 白名单删账号」是同一类错误。
+      这和「按『非站长就删』的白名单删账号」是同一类错误。
 
     返回删掉的条数。
     """
@@ -1721,18 +1721,46 @@ def shop_catalog(uid=None):
     return out
 
 
+# 站长判定钩子。
+#
+# 不在这里 import accounts 的原因：
+#   db.py 是被 accounts.py 依赖的底层模块，反向 import 会成环。
+#   serve.py 启动时调 set_owner_resolver() 把实现装进来。
+_owner_resolver = None
+
+
+def set_owner_resolver(fn):
+    """注入「判断这个 uid 是不是站长」的函数。fn(uid) -> bool"""
+    global _owner_resolver
+    _owner_resolver = fn
+
+
+def is_owner_uid(uid):
+    if not uid or not _owner_resolver:
+        return False
+    try:
+        return bool(_owner_resolver(uid))
+    except Exception:
+        return False
+
+
 def shop_buy(uid, itemId):
     """
     买一件。返回 (ok, 结果 或 错误)。
 
     扣分和发货必须在同一个事务里 —— 否则扣了分没发货，用户会炸。
     用 BEGIN IMMEDIATE 直接拿写锁，避免两个人同时买到最后一件。
+
+    站长（owner）买东西不扣分，但**仍然记流水** ——
+    每日限购是数今天的流水实现的，不记的话置顶/发光会变成无限次，
+    列表会被自己刷满。免费不等于不限量。
     """
     if not uid:
         return False, "缺少用户"
     it = _SHOP_MAP.get(itemId)
     if not it:
         return False, "没有这件商品"
+    free = is_owner_uid(uid)
 
     conn = _connect()
     _ensure_shop_tables(conn)
@@ -1756,40 +1784,50 @@ def shop_buy(uid, itemId):
             today = time.strftime("%Y-%m-%d")
             n = conn.execute(
                 "SELECT COUNT(*) AS n FROM points_ledger "
-                "WHERE uid=? AND reason='shop' AND note=?",
-                (uid, today + "|" + itemId)).fetchone()["n"]
+                # 站长的流水带 |free 后缀，所以用 LIKE 前缀匹配
+                "WHERE uid=? AND reason='shop' AND note LIKE ?",
+                (uid, today + "|" + itemId + "%")).fetchone()["n"]
             if int(n) >= cap:
                 conn.execute("ROLLBACK")
                 return False, "今天已经买过了（每日限 %d 次）" % cap
 
-        # 余额检查
+        # 余额检查 + 扣分。
+        # 站长免单：跳过检查和扣减，余额原样不动。
         row = conn.execute("SELECT points FROM balances WHERE uid=?", (uid,)).fetchone()
         cur = int(row["points"]) if row else 0
         price = int(it["price"])
-        if cur < price:
-            conn.execute("ROLLBACK")
-            return False, "积分不够（还差 %d）" % (price - cur)
-
-        # 扣分
-        nxt = cur - price
         now = int(time.time())
         nowms = int(time.time() * 1000)
-        if row:
-            conn.execute("UPDATE balances SET points=?, updatedAt=? WHERE uid=?",
-                         (nxt, now, uid))
-        else:
-            conn.execute("INSERT INTO balances (uid, points, updatedAt) VALUES (?,?,?)",
-                         (uid, nxt, now))
         today = time.strftime("%Y-%m-%d")
-        # 注意 points_ledger 有 6 个必填字段（id / uid / delta / reason /
+
+        if free:
+            nxt = cur            # 站长：余额不变
+            delta = 0
+            note = today + "|" + itemId + "|free"
+        else:
+            if cur < price:
+                conn.execute("ROLLBACK")
+                return False, "积分不够（还差 %d）" % (price - cur)
+            nxt = cur - price
+            delta = -price
+            note = today + "|" + itemId
+            if row:
+                conn.execute("UPDATE balances SET points=?, updatedAt=? WHERE uid=?",
+                             (nxt, now, uid))
+            else:
+                conn.execute(
+                    "INSERT INTO balances (uid, points, updatedAt) VALUES (?,?,?)",
+                    (uid, nxt, now))
+
+        # 注意 points_ledger 有 7 个必填字段（id / uid / delta / reason /
         # note / balance / createdAt），少一个就 NOT NULL 失败。
         # 特别是 balance：要写「变动后的余额」，不是变动量。
         conn.execute(
             "INSERT INTO points_ledger "
             "(id, uid, delta, reason, note, balance, createdAt) "
             "VALUES (?,?,?,?,?,?,?)",
-            ("pl_" + secrets.token_hex(8), uid, -price, "shop",
-             today + "|" + itemId, nxt, now))
+            ("pl_" + secrets.token_hex(8), uid, delta, "shop",
+             note, nxt, now))
 
         # 发货
         effect = {}
@@ -1809,7 +1847,8 @@ def shop_buy(uid, itemId):
             effect = {"type": "token", "itemId": itemId}
 
         conn.execute("COMMIT")
-        return True, {"balance": nxt, "effect": effect, "item": it["name"]}
+        return True, {"balance": nxt, "effect": effect, "item": it["name"],
+                      "free": free}
     except Exception as e:
         try:
             conn.execute("ROLLBACK")

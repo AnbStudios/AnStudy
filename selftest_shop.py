@@ -236,6 +236,64 @@ check("已售罄会灰显", ".shop-item.soldout" in CSS)
 check("积分不够时按钮禁用", "canAfford" in JS)
 check("已购显示持有数量", "持有 " in JS)
 
+# ============================================================ G. 站长免单
+print("\n--- G. 站长免单 ---")
+check("db 有 set_owner_resolver", "def set_owner_resolver" in DBPY)
+check("db 有 is_owner_uid", "def is_owner_uid" in DBPY)
+# 不能硬编码用户名 —— 站长是配置项
+check("没写死 AnxueP", "AnxueP" not in DBPY,
+      "站长判定要读 owner_name()，不能烧进代码")
+check("serve 注入 resolver", "_install_owner_resolver" in SERVE)
+check("注入在 main 里调用", "    _install_owner_resolver()" in SERVE)
+
+try:
+    U = "u_shop_owner"
+    db.shop_catalog(U)
+    conn = db._connect()
+    for t in ("shop_purchases", "balances", "points_ledger"):
+        conn.execute("DELETE FROM %s WHERE uid=?" % t, (U,))
+    conn.commit()
+    db.add_points(U, 0, "test", "清零")
+
+    # 装一个只认 U 的 resolver
+    db.set_owner_resolver(lambda x: x == U)
+    check("is_owner_uid 认得出", db.is_owner_uid(U) is True)
+    check("别人不算站长", db.is_owner_uid("u_other") is False)
+
+    before = db.balance(U)
+    ok, r = db.shop_buy(U, "glow")
+    check("站长余额 0 也能买", ok is True, r)
+    check("返回 free=True", ok and r.get("free") is True, r)
+    check("余额不变", db.balance(U) == before, (db.balance(U), before))
+    check("道具还是拿到了", db.shop_owned(U).get("glow") == 1, db.shop_owned(U))
+
+    # 但每日限购仍然生效（免费 ≠ 不限量）
+    db.shop_buy(U, "glow")
+    ok, err = db.shop_buy(U, "glow")
+    check("站长也要受限购约束", ok is False, err)
+
+    # 非站长仍然被余额拦
+    db.set_owner_resolver(lambda x: False)
+    ok, err = db.shop_buy("u_shop_poor2", "glow")
+    check("普通用户余额不够被拒", ok is False and "积分不够" in str(err), err)
+
+    for t in ("shop_purchases", "balances", "points_ledger"):
+        conn.execute("DELETE FROM %s WHERE uid IN (?,?)" % t, (U, "u_shop_poor2"))
+    conn.commit()
+    db.set_owner_resolver(None)
+except Exception as e:
+    check("站长免单可用", False, str(e)[:150])
+
+# ============================================================ H. 主页商店
+print("\n--- H. 商店在主页 ---")
+check("主页有商店面板", 'id="shopListHome"' in HTML)
+check("有主页余额", 'id="shopBalanceHome"' in HTML)
+check("有查看全部按钮", 'id="btnShopAll"' in HTML)
+check("有主页商店渲染", "function loadShopHome" in JS)
+check("进主页会刷新商店", "loadShopHome()" in JS)
+check("有紧凑行样式", ".shop-row" in CSS)
+check("接口返回 isOwner", '"isOwner"' in SERVE or "isOwner=" in SERVE)
+
 print()
 print(cl.ok("FAILED: 0") if not FAILS else cl.err("FAILED: %d" % len(FAILS)))
 sys.exit(1 if FAILS else 0)
