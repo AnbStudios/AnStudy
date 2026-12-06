@@ -43,16 +43,39 @@ jobs:
       - name: Start server
         shell: pwsh
         run: |
-          Start-Process -FilePath python -ArgumentList 'serve.py' `
-            -RedirectStandardOutput server.log -RedirectStandardError server.err -WindowStyle Hidden
+          # 记录进程句柄：进程如果秒退，要能立刻看出来并打印它的全部输出。
+          # 原来只 Start-Process 然后轮询端口，失败时只打印 server.err ——
+          # 如果 Python 把 traceback 打在 stdout（或者根本没来得及写文件），
+          # 日志里只有一个 "server did not start"，查不出原因。
+          $p = Start-Process -FilePath python -ArgumentList 'serve.py' `
+            -RedirectStandardOutput server.log -RedirectStandardError server.err `
+            -WindowStyle Hidden -PassThru
+          Write-Host "server pid: $($p.Id)"
+
           for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Seconds 1
+            if ($p.HasExited) {
+              Write-Host "!! server exited early with code $($p.ExitCode)"
+              Write-Host "--- server.log ---"
+              Get-Content server.log -ErrorAction SilentlyContinue
+              Write-Host "--- server.err ---"
+              Get-Content server.err -ErrorAction SilentlyContinue
+              throw "server exited before listening (see logs above)"
+            }
             try {
               $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8921/api/site' -TimeoutSec 2 -UseBasicParsing
               if ($r.StatusCode -eq 200) { Write-Host "server up"; exit 0 }
             } catch {}
           }
+
+          Write-Host "!! server did not answer in 40s (pid $($p.Id), exited=$($p.HasExited))"
+          Write-Host "--- server.log ---"
+          Get-Content server.log -ErrorAction SilentlyContinue
+          Write-Host "--- server.err ---"
           Get-Content server.err -ErrorAction SilentlyContinue
+          Write-Host "--- port 8921 ---"
+          Get-NetTCPConnection -LocalPort 8921 -ErrorAction SilentlyContinue |
+            Format-Table -AutoSize | Out-String | Write-Host
           throw "server did not start"
 
       - name: Run suites
