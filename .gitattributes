@@ -1,0 +1,49 @@
+# ============================================================
+#  .gitattributes —— 固定行尾，避免跨平台坑
+#
+#  核心问题：
+#    git 的 core.autocrlf 会在 checkout 时把 LF 换成 CRLF（Windows 上默认开启）。
+#    对 .py/.html 影响不大（Python 能处理 CRLF），
+#    但对 bash 脚本是致命的 —— shebang 变成 "#!/usr/bin/env bash\r"，
+#    Linux / macOS 直接报 "bad interpreter: No such file or directory"。
+#
+#  所以：shell 脚本强制 LF，Windows 脚本无所谓。
+# ============================================================
+
+# ---- shell 脚本：必须 LF，二进制比较，防止任何自动转换
+*.sh        text eol=lf
+*.command   text eol=lf
+*.bash      text eol=lf
+# 冒烟测试里也能用；
+*.yml       text eol=lf
+*.yaml      text eol=lf
+
+# ---- Windows 脚本
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# ---- PowerShell：CRLF 更自然，但 BOM 由文件自己带
+*.ps1       text eol=crlf
+
+# ---- 源码和文档：统一 LF，仓库里更干净
+*.py        text eol=lf
+*.html      text eol=lf
+*.css       text eol=lf
+*.js        text eol=lf
+*.json      text eol=lf
+*.md        text eol=lf
+*.txt       text eol=lf
+LICENSE     text eol=lf
+
+# ---- 二进制：不要碰
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.webp      binary
+*.ico       binary
+*.woff      binary
+*.woff2     binary
+*.ttf       binary
+*.zip       binary
+*.exe       binary
