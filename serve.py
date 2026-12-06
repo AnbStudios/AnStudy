@@ -359,6 +359,49 @@ def notify_mentions(text, by_user, post, replyId="", link=""):
     return n
 
 
+def _excerpt(body, limit=160):
+    """
+    从正文生成列表页的摘要。
+
+    原来直接 body[:160]，会把 Markdown 原样塞进卡片：
+        ### 常见说法（其实是错的）  **这个说法没有可靠证据**  |---|---|
+    列表页是别人对这个论坛的第一印象，满屏语法符号很难看。
+
+    这里只做**轻量清洗**，不做完整渲染：
+      代码块整段丢掉、去掉标题井号/加粗星号/表格分隔行、压掉多余空行。
+    真正排版还是靠详情页。
+    """
+    if not body:
+        return ""
+    text = str(body)
+    # 代码块整段去掉（摘要里没意义，还占长度）
+    text = re.sub(r"```[\s\S]*?```", " ", text)
+    text = re.sub(r"```[^\n]*", " ", text)
+    # 表格分隔行 |---|---|
+    text = re.sub(r"^\s*\|?[\s:|-]{4,}\|?\s*$", " ", text, flags=re.M)
+    # 图代码块
+    text = re.sub(r"```mermaid[\s\S]*?```", " ", text)
+    # 行内公式保留内容，去掉 $ 标记
+    text = re.sub(r"\$\$([^$]*)\$\$", r"\1", text)
+    text = re.sub(r"\$([^$]*)\$", r"\1", text)
+    # 标题井号
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)
+    # 加粗 / 斜体 / 行内代码 / 引用 / 列表符号
+    text = re.sub(r"\*\*([^*]*)\*\*", r"\1", text)
+    text = re.sub(r"\*([^*]*)\*", r"\1", text)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"^\s{0,3}>\s?", "", text, flags=re.M)
+    text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.M)
+    text = re.sub(r"^\s*\d+[.)]\s+", "", text, flags=re.M)
+    # 表格竖线
+    text = text.replace("|", " ")
+    # 压空白
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return ""
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "AnStudy/2.0"
 
@@ -1115,7 +1158,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             )
             page["posts"] = [{
                 "id": p["id"], "title": p["title"],
-                "excerpt": p.get("body", "")[:160] + ("…" if len(p.get("body", "")) > 160 else ""),
+                "excerpt": _excerpt(p.get("body", "")),
                 "category": p.get("category"), "tags": p.get("tags", []),
                 "name": p.get("name"), "uid": p.get("uid"),
                 "createdAt": p.get("createdAt"), "lastReplyAt": p.get("lastReplyAt"),
