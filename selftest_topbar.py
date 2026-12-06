@@ -15,13 +15,14 @@ import os
 import re
 import sys
 
+# 用脚本自身所在目录，别写死本机路径
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
 FAILS = []
 # 彩色控制台输出
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# 用脚本自身所在目录，别写死本机路径（别人 clone 到哪都能跑）
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 import colorlog as _cl  # noqa: E402
 _cl.install()

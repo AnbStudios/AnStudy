@@ -787,6 +787,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: GET
     def _api_get(self, path, q):
+        if path == "/api/me/bookmarks":
+            # 我的收藏（干货夹）
+            # query: ?page=1&size=20
+            u = self._need_user()
+            if not u:
+                return None
+            # _query() 返回的是扁平 dict（已经取了 [0]）
+            qp = self._query()
+            try:
+                page = max(1, int(qp.get("page") or 1))
+            except (TypeError, ValueError):
+                page = 1
+            try:
+                size = int(qp.get("size") or 20)
+            except (TypeError, ValueError):
+                size = 20
+            size = max(1, min(size, 100))
+            total = db_mod.count_bookmarks(u["id"])
+            items = db_mod.list_bookmarks(u["id"], limit=size,
+                                          offset=(page - 1) * size)
+            # 把上一条回复列表里的作者名补上，前端就不用二次请求
+            out = []
+            for it in items:
+                row = dict(it)
+                row["bookmarkedAt"] = int(row.get("bookmarkedAt") or 0)
+                out.append(row)
+            return self._ok(items=out, total=total, page=page, size=size)
+
         if path == "/api/admin/keyinfo":
             a = self._require_admin()
             if not a:
@@ -1150,6 +1178,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._ok(provider=want or default,
                             inherited=not bool(want),
                             providers=ai.list_providers())
+
+        if path == "/api/bookmark":
+            # 收藏 / 取消收藏
+            # body: {postId, on}  on=true 收藏，false 取消
+            # 返回 {ok, marked, count}
+            u = self._need_user()
+            if not u:
+                return None
+            pid = (body.get("postId") or "").strip()
+            if not pid:
+                return self._err("缺 postId")
+            on = bool(body.get("on", True))
+            if on:
+                okb, res = db_mod.add_bookmark(u["id"], pid)
+            else:
+                okb, res = db_mod.remove_bookmark(u["id"], pid)
+            if not okb:
+                return self._err(res, 404 if "不存在" in str(res) else 400)
+            return self._ok(message=res,
+                            marked=db_mod.is_bookmarked(u["id"], pid),
+                            count=db_mod.count_bookmarks(u["id"]))
 
         if path == "/api/reply/vote":
             u = self._need_user()

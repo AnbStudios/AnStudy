@@ -134,6 +134,20 @@ CREATE TABLE IF NOT EXISTS reply_votes (
     PRIMARY KEY (replyId, uid)
 );
 
+-- 个人书签（干货夹）
+--
+-- 收藏是私有数据：别人看不到你存了什么。
+-- 所以 posts 表不加 bookmarkCount，不对外暴露收藏数。
+-- (uid, postId) 复合主键天然防重复收藏。
+CREATE TABLE IF NOT EXISTS bookmarks (
+    uid       TEXT NOT NULL,
+    postId    TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    PRIMARY KEY (uid, postId)
+);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_uid
+    ON bookmarks(uid, createdAt DESC);
+
 CREATE TABLE IF NOT EXISTS points_ledger (
     id        TEXT PRIMARY KEY,
     uid       TEXT NOT NULL,
@@ -746,7 +760,7 @@ TEST_NAME_PREFIXES = (
     "fa", "lg_", "pf_", "md_", "a365", "dy_", "pv_", "st_", "ss_", "nt_",
     "dg_", "ib_", "mt_", "rt_", "fx_", "c101_", "gr_", "op_", "wb_", "wv_",
     "wdbg_", "bl_", "bla", "blb", "ic_", "alice", "bob", "u_test_", "u_aitest",
-    "cacheuser",
+    "cacheuser", "bm_", "bm2_", "bmr_", "bmr2_", "bmw_", "dbg",
 )
 
 
@@ -795,6 +809,95 @@ def clear_all():
 
 
 # ================================================================ 赞踩
+# ---------------------------------------------------------------- 书签
+
+
+def add_bookmark(uid, postId):
+    """
+    收藏一篇帖子。返回 (ok, 状态)。
+
+    幂等：已经收藏过就返回 True + "已收藏"，不报错。
+    为什么不报错：用户连点两下不该看到红色错误提示。
+    """
+    if not uid or not postId:
+        return False, "参数缺失"
+    conn = _connect()
+    # 先确认帖子存在 —— 防止收藏一个已删除的帖子（之后列表里出现空条目）
+    row = conn.execute("SELECT id FROM posts WHERE id=?", (postId,)).fetchone()
+    if not row:
+        return False, "帖子不存在"
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO bookmarks (uid, postId, createdAt) VALUES (?,?,?)",
+            (uid, postId, int(time.time() * 1000)))
+        conn.commit()
+        return True, "已收藏"
+    except sqlite3.Error as e:
+        return False, "收藏失败：%s" % e
+
+
+def remove_bookmark(uid, postId):
+    """取消收藏。幂等：没收藏过也返回成功。"""
+    if not uid or not postId:
+        return False, "参数缺失"
+    conn = _connect()
+    conn.execute("DELETE FROM bookmarks WHERE uid=? AND postId=?", (uid, postId))
+    conn.commit()
+    return True, "已取消收藏"
+
+
+def is_bookmarked(uid, postId):
+    """某人是否收藏了某帖"""
+    if not uid or not postId:
+        return False
+    conn = _connect()
+    row = conn.execute(
+        "SELECT 1 FROM bookmarks WHERE uid=? AND postId=?", (uid, postId)).fetchone()
+    return row is not None
+
+
+def bookmarked_ids(uid):
+    """某人收藏的所有帖子 id，用于批量标记按钮状态"""
+    if not uid:
+        return set()
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT postId FROM bookmarks WHERE uid=?", (uid,)).fetchall()
+    return {r["postId"] for r in rows}
+
+
+def list_bookmarks(uid, limit=50, offset=0):
+    """
+    某人的收藏列表，按收藏时间倒序。
+
+    返回 [{post..., bookmarkedAt}]。
+    用 JOIN 拿帖子信息，已经删掉的帖子自动排除（JOIN 不上）。
+    """
+    if not uid:
+        return []
+    conn = _connect()
+    rows = conn.execute(
+        """
+        SELECT p.*, b.createdAt AS bookmarkedAt
+          FROM bookmarks b
+          JOIN posts p ON p.id = b.postId
+         WHERE b.uid = ?
+         ORDER BY b.createdAt DESC
+         LIMIT ? OFFSET ?
+        """, (uid, int(limit), int(offset))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_bookmarks(uid):
+    """收藏总数（分页用）"""
+    if not uid:
+        return 0
+    conn = _connect()
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM bookmarks WHERE uid=?", (uid,)).fetchone()
+    return int(row["n"] or 0)
+
+
 def vote_reply(replyId, uid, vote):
     """
     给回复投赞成/反对。vote: 1 赞，-1 踩，0 取消。

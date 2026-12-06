@@ -1766,6 +1766,71 @@
     .title-glow { animation: none; }
   }
 
+  /* .panel 的 padding 原来只写在 `aside .panel` 里，
+     所以 section 直属的 .panel 没有内边距，内容会贴边。
+     这里补一条通用的，新加区块不用每次写内联样式。 */
+  section > .panel { padding: 16px; margin-bottom: 16px; }
+
+  /* ---------------- 收藏（干货夹） ---------------- */
+  /* 收藏按钮：未收藏是幽灵按钮，已收藏变琥珀色实心 —— 一眼能看出状态 */
+  .btn-bookmark {
+    fill: none; stroke: currentColor;
+  }
+  .btn-bookmark.on {
+    background: linear-gradient(100deg, #ffb347, #ff8a3d) !important;
+    color: #fff !important;
+    border-color: transparent !important;
+    box-shadow: 0 3px 12px rgba(255,138,61,.32);
+  }
+  .btn-bookmark.on svg { fill: currentColor; }
+
+  /* 收藏列表 */
+  .bm-list { display: flex; flex-direction: column; gap: 10px; }
+  .bm-item {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 13px 15px; border-radius: 12px;
+    border: 1px solid var(--line); background: rgba(255,255,255,.55);
+    cursor: pointer; transition: all .15s;
+  }
+  body.ui-dark .bm-item { background: rgba(40,54,84,.5); }
+  .bm-item:hover {
+    border-color: #ffb347;
+    transform: translateX(2px);
+    box-shadow: 0 4px 14px rgba(255,138,61,.13);
+  }
+  .bm-main { flex: 1; min-width: 0; }
+  .bm-title {
+    font-size: 14.5px; font-weight: 800; color: var(--ink);
+    line-height: 1.45; margin-bottom: 4px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .bm-snippet {
+    font-size: 12.5px; color: var(--ink-faint); line-height: 1.6;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; margin-bottom: 6px;
+  }
+  .bm-meta {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    font-size: 11.5px; color: var(--ink-faint);
+  }
+  .bm-remove {
+    flex: 0 0 auto; width: 28px; height: 28px; border-radius: 8px;
+    border: 1px solid var(--line); background: transparent;
+    color: var(--ink-faint); cursor: pointer; font-size: 15px;
+    display: grid; place-items: center; transition: all .14s;
+  }
+  .bm-remove:hover {
+    background: rgba(255,59,92,.1); color: #ff3b5c; border-color: #ff3b5c;
+  }
+  /* 空状态 */
+  .bm-empty {
+    text-align: center; padding: 44px 20px; color: var(--ink-faint);
+  }
+  .bm-empty .ico { font-size: 40px; margin-bottom: 12px; opacity: .55; }
+  .bm-empty b { display: block; font-size: 15px; color: var(--ink); margin-bottom: 6px; }
+  .bm-empty span { font-size: 13px; line-height: 1.7; }
+
   /* ---------------- 联网开关 ---------------- */
   .web-toggle {
     display: flex; align-items: flex-start; gap: 10px;
@@ -3509,7 +3574,22 @@
         </div>
       </aside>
     </div>
-  </section>
+  
+    <!-- 我的收藏（干货夹） -->
+    <div class="glass panel" style="margin-top:16px;padding:16px">
+      <div class="pool-head" style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <b style="font-size:15px">我的收藏</b>
+        <span class="hintline" style="font-size:12px;color:var(--ink-faint)">
+          只有你自己能看到
+        </span>
+        <div style="flex:1"></div>
+        <span id="bmCount" style="font-size:12.5px;color:var(--ink-faint)"></span>
+      </div>
+      <div class="bm-list" id="bmList"></div>
+      <div id="bmPager" style="display:flex;gap:8px;justify-content:center;margin-top:14px"></div>
+    </div>
+
+</section>
 
   <!-- 设置 -->
   <section class="view" id="view-settings">
@@ -3795,6 +3875,11 @@
   }
 
   const ADMIN_KEY = 'xxwz_admin_token';
+
+  // 已收藏的帖子 id 集合。
+  // 只存 id 不存完整数据 —— 详情页渲染时只需判断「这个帖子收过没有」。
+  // 登录后拉一次全量（用户收藏量级不会太大）。
+  const bookmarks = new Set();
 
   const state = {
     token: getToken(), me: null, view: 'auth',
@@ -4247,6 +4332,8 @@
     if (bell) bell.onclick = openInbox;
     // 渲染完立刻拉一次未读数，红点马上出现
     refreshBell();
+    // 收藏状态也拉一次：详情页渲染时要判断按钮初始状态
+    loadBookmarks();
   }
 
   // 手机端的「更多」小菜单
@@ -5115,6 +5202,20 @@
   const NOTICE_TYPE = {
     mention: '提到了你', reply: '回复', like: '赞', task: '任务', system: '系统',
   };
+
+  // 拉一次当前用户收藏的全部帖子 id
+  async function loadBookmarks() {
+    bookmarks.clear();
+    if (!state.token) return;
+    try {
+      // 一次拉 500 条足够；真收藏超过 500 的用户极少，
+      // 真遇到了也只是「按钮状态可能不准」，不影响功能。
+      const r = await api('/api/me/bookmarks?size=500');
+      if (r && r.ok && Array.isArray(r.items)) {
+        r.items.forEach(it => bookmarks.add(it.id));
+      }
+    } catch (e) { /* 静默失败：收藏状态不影响主流程 */ }
+  }
 
   async function refreshBell() {
     if (!state.me) return;
@@ -6167,6 +6268,109 @@
     $('pfBioCount').textContent = v.length + ' / 120';
   }
 
+  // ---------------------------------------------------------------- 我的收藏
+  //
+  // 分页拉取。每页 20 条。
+  // 空状态要给出「去哪儿收藏」的提示 —— 光说「还没有收藏」用户会愣住。
+
+  async function loadMyBookmarks(page) {
+    const list = $('bmList');
+    const pager = $('bmPager');
+    const countEl = $('bmCount');
+    if (!list) return;
+    page = Math.max(1, page || 1);
+
+    list.innerHTML = '<div class="bm-empty"><div class="hintline">加载中…</div></div>';
+    try {
+      const r = await api('/api/me/bookmarks?page=' + page + '&size=20');
+      if (!r.ok) throw new Error(r.error || '读取失败');
+      const items = r.items || [];
+      const total = r.total || 0;
+      if (countEl) countEl.textContent = total ? ('共 ' + total + ' 篇') : '';
+
+      if (!items.length) {
+        list.innerHTML =
+          '<div class="bm-empty">' +
+            '<div class="ico">📑</div>' +
+            '<b>还没有收藏</b>' +
+            '<span>看到有用的帖子，点一下「收藏」，<br>就会出现在这里，随时回来翻。</span>' +
+          '</div>';
+        if (pager) pager.innerHTML = '';
+        return;
+      }
+
+      list.innerHTML = items.map(it => {
+        const snippet = String(it.body || '').replace(/\s+/g, ' ').slice(0, 110);
+        return '<div class="bm-item" data-id="' + esc(it.id) + '">' +
+          '<div class="bm-main">' +
+            '<div class="bm-title">' + esc(it.title) + '</div>' +
+            (snippet ? '<div class="bm-snippet">' + esc(snippet) + '</div>' : '') +
+            '<div class="bm-meta">' +
+              '<span>' + esc(it.name || '') + '</span>' +
+              '<span class="dot"></span><span>' + timeAgo(it.createdAt) + '</span>' +
+              '<span class="dot"></span><span>收藏于 ' + timeAgo(it.bookmarkedAt) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<button class="bm-remove" data-rm="' + esc(it.id) + '" title="取消收藏">×</button>' +
+        '</div>';
+      }).join('');
+
+      // 勾上收藏集合（保证从列表进来也能正确显示按钮状态）
+      items.forEach(it => bookmarks.add(it.id));
+
+      // 点击条目打开帖子；点 × 取消
+      list.querySelectorAll('.bm-item').forEach(el => {
+        el.onclick = (ev) => {
+          if (ev.target.closest('.bm-remove')) return;
+          openPost(el.dataset.id);
+        };
+      });
+      list.querySelectorAll('.bm-remove').forEach(btn => {
+        btn.onclick = async (ev) => {
+          ev.stopPropagation();
+          const pid = btn.dataset.rm;
+          btn.disabled = true;
+          const rr = await api('/api/bookmark', {
+            method: 'POST', body: { postId: pid, on: false },
+          });
+          if (rr.ok) {
+            bookmarks.delete(pid);
+            toast('已取消收藏');
+            loadMyBookmarks(page);
+          } else {
+            btn.disabled = false;
+            toast('取消失败：' + (rr.error || ''), true);
+          }
+        };
+      });
+
+      // 分页
+      if (pager) {
+        const pages = Math.max(1, Math.ceil(total / 20));
+        pager.innerHTML = '';
+        if (pages > 1) {
+          const prev = document.createElement('button');
+          prev.className = 'btn btn-sm btn-ghost';
+          prev.textContent = '上一页';
+          prev.disabled = page <= 1;
+          prev.onclick = () => loadMyBookmarks(page - 1);
+          const info = document.createElement('span');
+          info.style.cssText = 'font-size:12.5px;color:var(--ink-faint);align-self:center';
+          info.textContent = page + ' / ' + pages;
+          const next = document.createElement('button');
+          next.className = 'btn btn-sm btn-ghost';
+          next.textContent = '下一页';
+          next.disabled = page >= pages;
+          next.onclick = () => loadMyBookmarks(page + 1);
+          pager.append(prev, info, next);
+        }
+      }
+    } catch (e) {
+      list.innerHTML = '<div class="bm-empty"><span style="color:#c0392b">' +
+        esc(e.message || String(e)) + '</span></div>';
+    }
+  }
+
   async function openProfile() {
     if (!state.me) { toast('请先登录', true); show('auth'); return; }
     fillProfile();
@@ -6181,6 +6385,8 @@
         $('pfReplies').textContent = r.replyCount != null ? r.replyCount : '—';
       }
     } catch (e) {}
+    // 收藏列表（独立请求，失败不影响个人信息显示）
+    loadMyBookmarks(1);
   }
 
   // 头像：选图 → 压缩 → 存 data URL
@@ -6544,6 +6750,9 @@
       renderPostVideos(p.videos) +
       filesHTML(p.files) +
       '<div class="post-actions">' +
+      '<button class="btn btn-sm btn-ghost btn-bookmark' +
+        (bookmarks.has(p.id) ? ' on' : '') + '" id="btnBookmark" title="收藏到我的干货夹">' +
+        '收藏</button>' +
       '<button class="btn btn-sm btn-ghost" id="btnCopyLink">复制链接</button>' +
       (p.canEdit ? '<button class="btn btn-sm" id="btnEditPost">编辑</button>' : '') +
       (p.canEdit ? '<button class="btn btn-sm btn-danger" id="btnDeletePost">删除</button>' : '') +
@@ -6551,7 +6760,38 @@
       (p.admin ? '<button class="btn btn-sm" id="btnLock">' + (p.locked ? '解锁' : '锁定') + '</button>' : '') +
       '</div>';
 
-    $('btnCopyLink').onclick = () => {
+    const bmBtn = $('btnBookmark');
+    if (bmBtn) {
+      bmBtn.onclick = async () => {
+        const cur = !!state.post;
+        if (!cur) return;
+        const on = !bookmarks.has(state.post.id);
+        // 先改本地状态，让按钮立刻响应（网络慢时也有反馈）
+        if (on) bookmarks.add(state.post.id); else bookmarks.delete(state.post.id);
+        bmBtn.classList.toggle('on', on);
+        bmBtn.textContent = on ? '已收藏' : '收藏';
+        try {
+          const r = await api('/api/bookmark', {
+            method: 'POST',
+            body: { postId: state.post.id, on },
+          });
+          if (!r.ok) throw new Error(r.error || '失败');
+          // 用服务端返回的真实状态纠正（防止并发点击导致的错位）
+          bookmarks[on ? 'add' : 'delete'](state.post.id);
+          bmBtn.classList.toggle('on', r.marked);
+          bmBtn.textContent = r.marked ? '已收藏' : '收藏';
+          toast(r.marked ? '已加入干货夹' : '已取消收藏');
+        } catch (e) {
+          // 失败就回滚
+          if (on) bookmarks.delete(state.post.id); else bookmarks.add(state.post.id);
+          bmBtn.classList.toggle('on', !on);
+          bmBtn.textContent = !on ? '已收藏' : '收藏';
+          toast('收藏失败：' + (e.message || e), true);
+        }
+      };
+    }
+
+  $('btnCopyLink').onclick = () => {
       const url = location.href.split('#')[0] + '#p=' + p.id;
       if (navigator.clipboard) {
         navigator.clipboard.writeText(url).then(() => toast('链接已复制'), () => toast('复制失败', true));

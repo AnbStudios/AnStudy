@@ -37,7 +37,9 @@ TEST_PREFIXES = (
     "prof_", "shows", "改名", "hist", "u_", "u2_", "u3_", "u4_", "u5_", "zhaoliu",
     "case_", "wangwu",
     # 液态玻璃开关 / AI 工具 / 个人中心测试用
-    "sw", "sz", "sp", "cc", "uit", "uic", "ait_", "prof_", "shows", "ek",
+    "sw", "sz", "sp", "cc", "uit", "uic",
+    # 收藏（干货夹）与推送测试用
+    "bm_", "bm2_", "bmr_", "bmr2_", "bmw_", "ch_", "wv_", "ait_", "prof_", "shows",
     # 附件 / 界面测试用
     "fl_", "fa", "sw_", "lg_", "lgt_",
     "pf_", "md_", "a365", "dy_", "pv_", "st_", "ss_",
