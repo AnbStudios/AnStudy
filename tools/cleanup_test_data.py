@@ -40,6 +40,7 @@ import db                 # noqa: E402
 # 测试脚本里用的用户名前缀（新增测试脚本要同步加到这里）
 TEST_PREFIXES = (
     "t_", "pol_", "img_", "vid_", "aic_", "gd_", "e2e", "own_", "ui_", "gv",
+    "ol_", "olf_", "ol2_", "pm_", "mm_", "fx_", "hl_", "bd_",
     "sec_", "key_", "ow_", "n_", "p_", "d_", "dbg", "tmx", "ph", "tut_",
     "tut2_", "hist_", "hist2_", "dev",
     # 个人中心测试用的
