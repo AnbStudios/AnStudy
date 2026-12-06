@@ -60,6 +60,7 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Diagrams | Write a ```mermaid block, rendered to an SVG flowchart / sequence diagram |
 | Flashcard SRS | Sent wrong answers from AI quizzes to a deck, scheduled by SM-2 |
 | Achievements | 12 badges (posts / streak / accepted / focus / flashcards) |
+| Points shop | Pin a post, glow a title, undo a dislike, double check-in, limited badges |
 | Full-text search | SQLite FTS5 with CJK bigram tokenising, hits highlighted |
 | Syntax highlighting | Bundled highlight.js 11 (36 languages, offline), dark theme with VS Code Dark+ colors, copy / run on every block |
 | Code sandbox | `html` / `js` blocks get a **Run** button that renders in an isolated iframe |

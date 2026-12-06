@@ -2029,6 +2029,70 @@
   .fw-labels span { line-height: 1.2; }
   .fw-labels span { flex: 1; min-width: 0; }
 
+  /* ---------------- 积分商店 ---------------- */
+  .shop-bal {
+    font-size: 13px; font-weight: 700; color: var(--ink);
+    padding: 5px 14px; border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255,214,102,.35), rgba(255,190,60,.25));
+    border: 1px solid rgba(230,170,40,.45);
+  }
+  .shop-bal b { font-size: 16px; color: #b8791a; }
+  .shop-tip {
+    font-size: 12.5px; line-height: 1.7; color: var(--ink-faint);
+    margin: 0 2px 14px;
+  }
+  .shop-grid {
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  }
+  .shop-item {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 16px; border-radius: 14px;
+    border: 1px solid var(--line); background: rgba(255,255,255,.55);
+    transition: transform .18s, box-shadow .18s;
+  }
+  body.ui-dark .shop-item { background: rgba(30,42,66,.55); }
+  .shop-item:not(.soldout):hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 22px rgba(60,90,140,.16);
+  }
+  .shop-item.soldout { opacity: .55; }
+  .shop-ico { font-size: 26px; line-height: 1; }
+  .shop-name { font-size: 15px; font-weight: 800; color: var(--ink); }
+  .shop-desc {
+    font-size: 12.5px; line-height: 1.65; color: var(--ink-soft);
+    flex: 1; min-height: 3.3em;
+  }
+  .shop-foot {
+    display: flex; align-items: center; gap: 10px; margin-top: 4px;
+  }
+  .shop-price {
+    font-size: 15px; font-weight: 800; color: #b8791a;
+    display: flex; align-items: baseline; gap: 2px;
+  }
+  .shop-price small { font-size: 11px; font-weight: 600; color: var(--ink-faint); }
+  .shop-foot .btn { margin-left: auto; }
+  .shop-owned-tag {
+    font-size: 11px; font-weight: 700; color: #2f9e6a;
+    padding: 1px 7px; border-radius: 6px;
+    background: rgba(47,158,106,.12);
+  }
+  .shop-limited {
+    font-size: 10.5px; color: var(--ink-faint);
+    padding: 1px 6px; border-radius: 5px;
+    background: rgba(124,92,255,.1);
+  }
+  /* 我的道具 */
+  .shop-owned-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 0; border-bottom: 1px dashed var(--line);
+  }
+  .shop-owned-row:last-child { border-bottom: 0; }
+  .shop-owned-row .nm { flex: 1; font-size: 13.5px; }
+  @media (max-width: 640px) {
+    .shop-grid { grid-template-columns: 1fr; }
+  }
+
   /* ---------------- 番茄钟（主页右栏版） ---------------- */
   /* 右栏只有 ~270px，原来的 96px 圆环 + 横排信息放不下。
      改成竖排：圆环居中在上，信息在下。 */
@@ -3911,12 +3975,42 @@
     </div>
   </section>
 
+  <!-- 积分商店 -->
+  <section class="view" id="view-shop">
+    <div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-sm" id="btnShopBack">← 返回</button>
+      <b style="margin-left:4px">积分商店</b>
+      <div style="flex:1"></div>
+      <span class="shop-bal">余额 <b id="shopBalance">0</b> 分</span>
+    </div>
+
+    <div class="shop-tip">
+      积分来自签到、番茄钟、回答被采纳。买来放着不会过期，
+      <b>用的时候再扣</b>。
+    </div>
+
+    <div class="shop-grid" id="shopGrid">
+      <div class="empty">正在加载…</div>
+    </div>
+
+    <div class="glass panel" id="shopOwnedPanel" style="margin-top:16px;padding:16px" hidden>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <b style="font-size:15px">我的道具</b>
+        <span class="hintline" style="font-size:12px;color:var(--ink-faint)">
+          买来还没用的
+        </span>
+      </div>
+      <div id="shopOwned"></div>
+    </div>
+  </section>
+
   <!-- 个人中心 -->
   <section class="view" id="view-profile">
     <div class="toolbar" style="margin-bottom:14px">
       <button class="btn btn-sm" id="btnProfileBack">← 返回</button>
       <b style="margin-left:4px">个人中心</b>
       <div style="flex:1"></div>
+      <button class="btn btn-sm btn-ghost" id="btnOpenShop">积分商店</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenSettings">设置</button>
     </div>
 
@@ -4730,7 +4824,8 @@
   // ---------------------------------------------------------------- views
   function show(v) {
     ['auth', 'forgot', 'list', 'post', 'compose', 'keygate', 'admin', 'tutor',
-     'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks'].forEach(k => {
+     'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks',
+     'shop'].forEach(k => {
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
@@ -9488,6 +9583,10 @@
     });
 
     // ---- 信箱 / 签到 / 任务
+    // 积分商店
+    on('btnShopBack', () => show('list'));
+    on('btnOpenShop', () => openShop());
+
     // 错题本刷新
     on('btnFcRefresh', () => { refreshFlashUI(); toast('已刷新'); });
 
@@ -9572,6 +9671,115 @@
   }
 
   // ---------------------------------------------------------------- boot
+  // ---------------------------------------------------------------- 积分商店
+  //
+  // 商品清单来自后端 shop_catalog()：价格/库存/已购状态都是算好的，
+  // 前端只负责画。
+  //
+  // 「买了券」和「用券」是两件事：
+  //   买 -> 扣分，库存 +1
+  //   用 -> 库存 -1，才真正生效（置顶要指定哪篇帖子）
+  // 这样用户可以攒着券，用到真正重要的帖子上。
+
+  let shopState = { items: [], balance: 0, owned: {} };
+
+  async function openShop() {
+    if (!state.me) { toast('请先登录', true); show('auth'); return; }
+    show('shop');
+    await loadShop();
+  }
+
+  async function loadShop() {
+    const grid = $('shopGrid');
+    if (!grid) return;
+    try {
+      const r = await api('/api/shop/items');
+      shopState.items = r.items || [];
+      shopState.balance = r.balance || 0;
+      shopState.owned = r.owned || {};
+    } catch (e) {
+      grid.innerHTML = '<div class="empty">加载失败</div>';
+      return;
+    }
+    const bal = $('shopBalance');
+    if (bal) bal.textContent = shopState.balance;
+    renderShop();
+    renderOwned();
+  }
+
+  function renderShop() {
+    const grid = $('shopGrid');
+    if (!grid) return;
+    if (!shopState.items.length) {
+      grid.innerHTML = '<div class="empty">商店还没上架</div>';
+      return;
+    }
+    grid.innerHTML = shopState.items.map(it => {
+      const canAfford = shopState.balance >= it.price;
+      const owned = it.owned || 0;
+      let btnLabel = '购买';
+      let disabled = false;
+      if (it.soldOut) { btnLabel = it.kind === 'permanent' ? '已拥有' : '今日已购'; disabled = true; }
+      else if (!canAfford) { btnLabel = '积分不够'; disabled = true; }
+      const tags = [];
+      if (owned > 0 && it.kind !== 'permanent') {
+        tags.push('<span class="shop-owned-tag">持有 ' + owned + '</span>');
+      }
+      if (it.max_per_day) {
+        tags.push('<span class="shop-limited">每日限 ' + it.max_per_day + '</span>');
+      }
+      return '<div class="shop-item' + (it.soldOut ? ' soldout' : '') + '">' +
+        '<div class="shop-ico">' + it.icon + '</div>' +
+        '<div class="shop-name">' + esc(it.name) + '</div>' +
+        '<div class="shop-desc">' + esc(it.desc) + '</div>' +
+        '<div class="shop-foot">' +
+          '<span class="shop-price">' + it.price + '<small>分</small></span>' +
+          tags.join(' ') +
+          '<button class="btn btn-sm ' + (it.soldOut ? 'btn-ghost' : 'btn-primary') + '"' +
+          ' data-buy="' + esc(it.id) + '"' + (disabled ? ' disabled' : '') + '>' +
+          btnLabel + '</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    grid.querySelectorAll('[data-buy]').forEach(b => {
+      b.onclick = () => buyShopItem(b.dataset.buy);
+    });
+  }
+
+  function renderOwned() {
+    const panel = $('shopOwnedPanel');
+    const box = $('shopOwned');
+    if (!panel || !box) return;
+    const entries = Object.keys(shopState.owned || {})
+      .filter(k => shopState.owned[k] > 0)
+      .map(k => {
+        const def = shopState.items.find(x => x.id === k) || { name: k, icon: '🎁' };
+        return { id: k, n: shopState.owned[k], name: def.name, icon: def.icon };
+      });
+    if (!entries.length) { panel.hidden = true; return; }
+    panel.hidden = false;
+    box.innerHTML = entries.map(e =>
+      '<div class="shop-owned-row">' +
+        '<span style="font-size:18px">' + e.icon + '</span>' +
+        '<span class="nm">' + esc(e.name) + ' × ' + e.n + '</span>' +
+      '</div>').join('');
+  }
+
+  async function buyShopItem(itemId) {
+    const it = shopState.items.find(x => x.id === itemId);
+    if (!it) return;
+    if (!confirm('花 ' + it.price + ' 分买「' + it.name + '」？')) return;
+    try {
+      const r = await api('/api/shop/buy', { method: 'POST', body: { itemId: itemId } });
+      if (!r.ok) { toast(r.error || '购买失败', true); return; }
+      toast('买到「' + it.name + '」');
+      await loadShop();
+    } catch (e) {
+      toast('购买失败', true);
+    }
+  }
+
   // ---------------------------------------------------------------- 搜索高亮
   //
   // 把帖子卡片里匹配到的关键词包成 <mark class="hit">。

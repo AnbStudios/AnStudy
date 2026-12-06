@@ -262,8 +262,15 @@ _REPLY_PENDING = [
 ]
 
 # posts 的发光特效（回复也可以有，但主要用帖子）
+#   glowUntil    标题发光到期时间
+#   pinnedUntil  商店买的「置顶一天」到期时间（0 = 没买过）
+#
+# 为什么不用现成的 pinned 布尔字段：
+#   pinned 是站长手动置顶用的，永久生效。
+#   商店买的是「24 小时」，必须能自动到期 —— 否则用户买一次就永久置顶了。
 _POST_GLOW = [
     ("glowUntil", "INTEGER NOT NULL DEFAULT 0"),
+    ("pinnedUntil", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # 帖子类型与采纳（「已解决」标签）
@@ -642,6 +649,11 @@ def delete_post_row(pid):
 def list_posts(q="", category="", tag="", author="", page=1, size=20, sort="active"):
     """返回 {posts, total, page, pages, size}，列表页用（不带 images/videos 全文）"""
     init()
+    # 商店买的置顶到期了要自动失效（懒过期，没有定时任务）
+    try:
+        expire_pins()
+    except Exception:
+        pass
     where, args = [], []
     if category and category != "all":
         where.append("category=?")
@@ -677,13 +689,13 @@ def list_posts(q="", category="", tag="", author="", page=1, size=20, sort="acti
     if sort == "new":
         order = "ORDER BY createdAt DESC"
     elif sort == "hot":
-        order = "ORDER BY pinned DESC, replyCount DESC, createdAt DESC"
+        order = "ORDER BY (pinned OR pinnedUntil>0) DESC, replyCount DESC, createdAt DESC"
     elif fts_ids is not None:
         # 搜索时按相关度排。FTS 返回的 fts_ids 已经按 rank 排好，
         # 排序在 Python 里做（见下面），SQL 只负责取数据。
-        order = "ORDER BY pinned DESC, lastReplyAt DESC"
+        order = "ORDER BY (pinned OR pinnedUntil>0) DESC, lastReplyAt DESC"
     else:
-        order = "ORDER BY pinned DESC, lastReplyAt DESC"
+        order = "ORDER BY (pinned OR pinnedUntil>0) DESC, lastReplyAt DESC"
 
     conn = _connect()
     total = conn.execute("SELECT COUNT(*) FROM posts %s" % w, tuple(args)).fetchone()[0]
@@ -1504,6 +1516,276 @@ def badge_index(uid):
     return out
 
 
+# ---------------------------------------------------------------- 积分商店
+#
+# 商品定义写在 Python 里（和徽章一样）：每件商品的效果要调不同的函数，
+# 纯数据表达不了。
+#
+# 库存类型 kind：
+#   consumable  一次性，买了就用（用掉才扣库存）
+#   permanent   永久，限购 1 次
+#   daily       每天限购 N 次
+
+SHOP_ITEMS = [
+    {
+        "id": "pin",
+        "icon": "📌",
+        "name": "置顶一天",
+        "desc": "把自己的一个帖子在列表里置顶 24 小时，提问更容易被看到",
+        "price": 120,
+        "kind": "consumable",
+        "max_per_day": 1,
+        # 置顶是高频需求，但不该被刷屏：一天只能买一次
+    },
+    {
+        "id": "glow",
+        "icon": "✨",
+        "name": "标题发光",
+        "desc": "帖子标题带上流光效果，持续 7 天",
+        "price": 80,
+        "kind": "consumable",
+        "max_per_day": 2,
+    },
+    # 「改名卡」没上架：本项目的改名本来就不限次数、没有冷却，
+    # 这件商品找不到一个真实的作用。
+    # 卖一件什么也不做的商品比不卖更糟 —— 用户会觉得自己被坑了。
+    # 如果以后真的加了改名冷却，再把它加回来。
+    {
+        "id": "undo_dislike",
+        "icon": "🩹",
+        "name": "撤销踩",
+        "desc": "把收到的一个踩改成赞（手滑的补救机会）",
+        "price": 40,
+        "kind": "consumable",
+        "max_per_day": 3,
+    },
+    {
+        "id": "checkin_x2",
+        "icon": "🍀",
+        "name": "明日双倍签到",
+        "desc": "下一次签到积分翻倍",
+        "price": 30,
+        "kind": "consumable",
+        "max_per_day": 1,
+    },
+    {
+        "id": "badge_curator",
+        "icon": "🗂️",
+        "name": "收藏家徽章",
+        "desc": "限定徽章，商店专属，永久保留",
+        "price": 400,
+        "kind": "permanent",
+    },
+    {
+        "id": "badge_patron",
+        "icon": "👑",
+        "name": "赞助者徽章",
+        "desc": "限定徽章，证明你养过这个论坛",
+        "price": 1200,
+        "kind": "permanent",
+    },
+]
+
+_SHOP_MAP = {i["id"]: i for i in SHOP_ITEMS}
+
+# 买了但还没用掉的实物（改名卡、置顶券、撤销券）
+# 存成一张表，key 是 uid + itemId，value 是剩余次数
+_SHOP_PURCHASES_TABLE = """
+CREATE TABLE IF NOT EXISTS shop_purchases (
+    uid      TEXT NOT NULL,
+    itemId   TEXT NOT NULL,
+    remaining INTEGER NOT NULL DEFAULT 0,
+    createdAt INTEGER NOT NULL DEFAULT 0,
+    updatedAt INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (uid, itemId)
+);
+"""
+
+
+def _ensure_shop_tables(conn):
+    conn.executescript(_SHOP_PURCHASES_TABLE)
+
+
+def shop_catalog(uid=None):
+    """
+    商品清单 + 用户已购买数量。价格、库存状态都算好，前端直接渲染。
+    """
+    conn = _connect()
+    _ensure_shop_tables(conn)
+    owned = {}
+    today_cnt = {}
+    if uid:
+        for r in conn.execute(
+                "SELECT itemId, remaining FROM shop_purchases WHERE uid=?", (uid,)).fetchall():
+            owned[r["itemId"]] = int(r["remaining"] or 0)
+        today = time.strftime("%Y-%m-%d")
+        for r in conn.execute(
+                "SELECT note, COUNT(*) AS n FROM points_ledger "
+                "WHERE uid=? AND reason='shop' AND note LIKE ? GROUP BY note",
+                (uid, today + "%")).fetchall():
+            # note 格式：2026-12-06|itemId
+            try:
+                _d, iid = (r["note"] or "").split("|", 1)
+                today_cnt[iid] = int(r["n"])
+            except ValueError:
+                pass
+
+    out = []
+    for it in SHOP_ITEMS:
+        item = dict(it)
+        item["owned"] = owned.get(it["id"], 0)
+        cap = it.get("max_per_day") or 0
+        item["boughtToday"] = today_cnt.get(it["id"], 0)
+        item["soldOut"] = bool(cap and item["boughtToday"] >= cap)
+        # permanent 且已拥有 -> 不能再买
+        if it["kind"] == "permanent" and item["owned"] > 0:
+            item["soldOut"] = True
+        out.append(item)
+    return out
+
+
+def shop_buy(uid, itemId):
+    """
+    买一件。返回 (ok, 结果 或 错误)。
+
+    扣分和发货必须在同一个事务里 —— 否则扣了分没发货，用户会炸。
+    用 BEGIN IMMEDIATE 直接拿写锁，避免两个人同时买到最后一件。
+    """
+    if not uid:
+        return False, "缺少用户"
+    it = _SHOP_MAP.get(itemId)
+    if not it:
+        return False, "没有这件商品"
+
+    conn = _connect()
+    _ensure_shop_tables(conn)
+    _ensure_balance_table(conn)
+
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+
+        # 已拥有永久商品
+        if it["kind"] == "permanent":
+            row = conn.execute(
+                "SELECT remaining FROM shop_purchases WHERE uid=? AND itemId=?",
+                (uid, itemId)).fetchone()
+            if row:
+                conn.execute("ROLLBACK")
+                return False, "你已经有了"
+
+        # 每日限购
+        cap = it.get("max_per_day") or 0
+        if cap:
+            today = time.strftime("%Y-%m-%d")
+            n = conn.execute(
+                "SELECT COUNT(*) AS n FROM points_ledger "
+                "WHERE uid=? AND reason='shop' AND note=?",
+                (uid, today + "|" + itemId)).fetchone()["n"]
+            if int(n) >= cap:
+                conn.execute("ROLLBACK")
+                return False, "今天已经买过了（每日限 %d 次）" % cap
+
+        # 余额检查
+        row = conn.execute("SELECT points FROM balances WHERE uid=?", (uid,)).fetchone()
+        cur = int(row["points"]) if row else 0
+        price = int(it["price"])
+        if cur < price:
+            conn.execute("ROLLBACK")
+            return False, "积分不够（还差 %d）" % (price - cur)
+
+        # 扣分
+        nxt = cur - price
+        now = int(time.time())
+        nowms = int(time.time() * 1000)
+        if row:
+            conn.execute("UPDATE balances SET points=?, updatedAt=? WHERE uid=?",
+                         (nxt, now, uid))
+        else:
+            conn.execute("INSERT INTO balances (uid, points, updatedAt) VALUES (?,?,?)",
+                         (uid, nxt, now))
+        today = time.strftime("%Y-%m-%d")
+        # 注意 points_ledger 有 6 个必填字段（id / uid / delta / reason /
+        # note / balance / createdAt），少一个就 NOT NULL 失败。
+        # 特别是 balance：要写「变动后的余额」，不是变动量。
+        conn.execute(
+            "INSERT INTO points_ledger "
+            "(id, uid, delta, reason, note, balance, createdAt) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("pl_" + secrets.token_hex(8), uid, -price, "shop",
+             today + "|" + itemId, nxt, now))
+
+        # 发货
+        effect = {}
+        if it["kind"] == "permanent":
+            conn.execute(
+                "INSERT OR REPLACE INTO shop_purchases "
+                "(uid, itemId, remaining, createdAt, updatedAt) VALUES (?,?,1,?,?)",
+                (uid, itemId, nowms, nowms))
+            effect = {"type": "badge", "badgeId": itemId}
+        else:
+            conn.execute(
+                "INSERT INTO shop_purchases (uid, itemId, remaining, createdAt, updatedAt) "
+                "VALUES (?,?,1,?,?) "
+                "ON CONFLICT(uid, itemId) DO UPDATE SET "
+                "remaining = remaining + 1, updatedAt = excluded.updatedAt",
+                (uid, itemId, nowms, nowms))
+            effect = {"type": "token", "itemId": itemId}
+
+        conn.execute("COMMIT")
+        return True, {"balance": nxt, "effect": effect, "item": it["name"]}
+    except Exception as e:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        return False, "购买失败：%s" % str(e)[:80]
+
+
+def shop_owned(uid):
+    """用户手里还没用掉的券"""
+    if not uid:
+        return {}
+    conn = _connect()
+    _ensure_shop_tables(conn)
+    rows = conn.execute(
+        "SELECT itemId, remaining FROM shop_purchases WHERE uid=? AND remaining>0",
+        (uid,)).fetchall()
+    return {r["itemId"]: int(r["remaining"] or 0) for r in rows}
+
+
+def shop_consume(uid, itemId):
+    """
+    用掉一张券。返回 (ok, 错误或 None)。
+
+    注意：这只是把券扣掉，**具体效果由调用方执行**
+    （置顶要改 posts、改名要改 users），因为效果都依赖别的模块。
+    """
+    if not uid:
+        return False, "缺少用户"
+    conn = _connect()
+    _ensure_shop_tables(conn)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT remaining FROM shop_purchases WHERE uid=? AND itemId=?",
+            (uid, itemId)).fetchone()
+        if not row or int(row["remaining"] or 0) <= 0:
+            conn.execute("ROLLBACK")
+            return False, "没有可用的「%s」" % (_SHOP_MAP.get(itemId, {}).get("name", itemId))
+        left = int(row["remaining"]) - 1
+        conn.execute(
+            "UPDATE shop_purchases SET remaining=?, updatedAt=? WHERE uid=? AND itemId=?",
+            (left, int(time.time() * 1000), uid, itemId))
+        conn.execute("COMMIT")
+        return True, None
+    except Exception as e:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        return False, str(e)[:80]
+
+
 # ---------------------------------------------------------------- 错题本 / SRS
 
 FLASH_EF_MIN = 1.3      # ease factor 下限
@@ -1979,11 +2261,18 @@ def checkin(uid, day):
     # 积分单独走 add_points（它自己开事务）
     bonus = min(max(streak - 1, 0), 5) * CHECKIN_STREAK_BONUS
     gained = CHECKIN_BASE + bonus
-    ok2, res = add_points(uid, gained, "checkin", "签到第 %d 天" % streak)
+
+    # 商店买的「双倍签到」：读出来即消耗，只影响这一次
+    mult = pop_checkin_bonus(uid)
+    if mult > 1:
+        gained *= mult
+
+    ok2, res = add_points(uid, gained, "checkin",
+                          "签到第 %d 天" + ("（%d 倍）" % mult if mult > 1 else ""))
     if not ok2:
         return False, res
     return True, {"already": False, "points": gained, "streak": streak,
-                  "balance": res}
+                  "balance": res, "multiplier": mult}
 
 
 def checkin_status(uid, today):
@@ -2017,6 +2306,60 @@ def set_glow(postId, until):
     conn = _connect()
     cur = conn.execute("UPDATE posts SET glowUntil=? WHERE id=?", (int(until), postId))
     return cur.rowcount > 0
+
+
+def set_checkin_bonus(uid, multiplier):
+    """设置下次签到的积分倍率（2 = 双倍）"""
+    conn = _connect()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS checkin_bonus "
+        "(uid TEXT PRIMARY KEY, multiplier INTEGER NOT NULL DEFAULT 1)")
+    conn.execute(
+        "INSERT OR REPLACE INTO checkin_bonus (uid, multiplier) VALUES (?,?)",
+        (uid, int(multiplier)))
+    conn.commit()
+
+
+def pop_checkin_bonus(uid):
+    """读出并清掉倍率（签到成功后调用）。返回整数倍率。"""
+    conn = _connect()
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS checkin_bonus "
+        "(uid TEXT PRIMARY KEY, multiplier INTEGER NOT NULL DEFAULT 1)")
+    row = conn.execute(
+        "SELECT multiplier FROM checkin_bonus WHERE uid=?", (uid,)).fetchone()
+    if not row:
+        return 1
+    m = int(row["multiplier"] or 1)
+    conn.execute("DELETE FROM checkin_bonus WHERE uid=?", (uid,))
+    conn.commit()
+    return m
+
+
+def set_pin_until(postId, until):
+    """商店买的置顶，带到期时间（毫秒）。0 = 取消。"""
+    conn = _connect()
+    cur = conn.execute("UPDATE posts SET pinnedUntil=? WHERE id=?",
+                       (int(until), postId))
+    return cur.rowcount > 0
+
+
+def expire_pins():
+    """
+    把到期的商店置顶清掉。返回清掉的条数。
+
+    没有后台定时任务，所以「懒过期」：每次列帖子前跑一次。
+    代价是每条列表请求多一条 UPDATE —— 但有 pinnedUntil>0 的帖子很少，
+    实际几乎不花时间。
+    """
+    conn = _connect()
+    now = int(time.time() * 1000)
+    cur = conn.execute(
+        "UPDATE posts SET pinnedUntil=0 WHERE pinnedUntil>0 AND pinnedUntil<=?",
+        (now,))
+    if cur.rowcount:
+        conn.commit()
+    return cur.rowcount
 
 
 # ================================================================ 任务（积分兑换的一种）

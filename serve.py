@@ -796,6 +796,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: GET
     def _api_get(self, path, q):
+        if path == "/api/shop/items":
+            # 商品清单。登录了就带上余额/已购状态，没登录也能浏览。
+            #
+            # _need_user() 没有 soft 参数 —— 它未登录时返回 None 并自己处理
+            # 401。这里想要「匿名也能看」，所以自己判断 token。
+            u = self._need_user() if self.headers.get("Authorization") else None
+            uid = u["id"] if u else None
+            return self._ok(
+                items=db_mod.shop_catalog(uid),
+                balance=db_mod.balance(uid) if uid else 0,
+                owned=db_mod.shop_owned(uid) if uid else {},
+            )
+
         if path == "/api/flashcard/list":
             # 错题本列表。?due=1 只返回到期的
             u = self._need_user()
@@ -1073,7 +1086,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "name": p.get("name"), "uid": p.get("uid"),
                 "createdAt": p.get("createdAt"), "lastReplyAt": p.get("lastReplyAt"),
                 "replyCount": p.get("replyCount", 0),
-                "pinned": bool(p.get("pinned")), "locked": bool(p.get("locked")),
+                # 商店买的置顶也算置顶：前端靠 pinned 决定显示不显示 📌，
+                # 所以这里合并判断 —— 否则买了置顶但列表里看不出置顶了
+                "pinned": bool(p.get("pinned")) or int(p.get("pinnedUntil") or 0) > 0,
+                "pinnedUntil": int(p.get("pinnedUntil") or 0),
+                "locked": bool(p.get("locked")),
                 # 「已解决」标签需要这两个字段，列表页才能显示
                 "kind": p.get("kind") or "discuss",
                 "solvedAt": int(p.get("solvedAt") or 0),
@@ -1386,6 +1403,88 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not ok:
                 return self._err(res, 400)
             return self._ok(**res)
+
+        if path == "/api/shop/buy":
+            # 买一件。扣分 + 发货在 db.shop_buy 里同一个事务完成
+            u = self._need_user()
+            if not u:
+                return None
+            iid = (body.get("itemId") or "").strip()
+            ok, res = db_mod.shop_buy(u["id"], iid)
+            if not ok:
+                return self._err(res, 400)
+            return self._ok(**res)
+
+        if path == "/api/shop/use":
+            # 用掉一张券，**当场执行效果**。
+            #
+            # 顺序：先校验目标（帖子是谁的、券够不够），再扣券。
+            # 反过来的话用户点错一下就白花一张 —— 这种体验很差。
+            u = self._need_user()
+            if not u:
+                return None
+            iid = (body.get("itemId") or "").strip()
+            pid = (body.get("postId") or "").strip()
+
+            if iid in ("pin", "glow"):
+                post = db_mod.get_post(pid) if pid else None
+                if not post:
+                    return self._err("帖子不存在", 404)
+                if post["uid"] != u["id"]:
+                    return self._err("只能给自己的帖子用", 403)
+                ok, err = db_mod.shop_consume(u["id"], iid)
+                if not ok:
+                    return self._err(err, 400)
+                now = int(time.time() * 1000)
+                if iid == "pin":
+                    until = now + 24 * 3600 * 1000
+                    db_mod.set_pin_until(pid, until)
+                else:
+                    until = now + 7 * 24 * 3600 * 1000
+                    db_mod.set_glow(pid, until)
+                return self._ok(until=until, note="已生效")
+
+            if iid == "undo_dislike":
+                # 撤销踩：把某个留言上「别人点过的踩」减一。
+                #
+                # 语义要说清楚：这不能伪造赞，只能把踩去掉。
+                # 否则就变成了「花钱买赞」，会毁掉投票的可信度。
+                rid = (body.get("replyId") or "").strip()
+                if not rid:
+                    return self._err("要指定哪条留言", 400)
+                conn = db_mod._connect()
+                rep = conn.execute(
+                    "SELECT dislikeCount FROM replies WHERE id=?", (rid,)).fetchone()
+                if not rep or int(rep["dislikeCount"] or 0) <= 0:
+                    return self._err("这条留言没有踩", 400)
+                ok, err = db_mod.shop_consume(u["id"], "undo_dislike")
+                if not ok:
+                    return self._err(err, 400)
+                conn.execute(
+                    "UPDATE replies SET dislikeCount=MAX(0, dislikeCount-1) WHERE id=?",
+                    (rid,))
+                conn.commit()
+                return self._ok(note="已撤销一个踩")
+
+            if iid == "rename":
+                # 改名卡：本项目的改名本来就没有冷却，
+                # 所以这张卡的真正作用是「把积分花在改名上」——
+                # 换句话说它现在没有独立效果。
+                #
+                # 与其假装有效果，不如直接告诉用户 —— 卖一件
+                # 什么也不做的商品比不卖更糟。
+                return self._err(
+                    "改名本身是免费的，这张卡暂时没有额外效果，先别买", 400)
+
+            if iid == "checkin_x2":
+                # 下一次签到翻倍。用一张小表记标记，签到时读取并清掉。
+                ok, err = db_mod.shop_consume(u["id"], "checkin_x2")
+                if not ok:
+                    return self._err(err, 400)
+                db_mod.set_checkin_bonus(u["id"], 2)
+                return self._ok(note="下次签到积分翻倍")
+
+            return self._err("这件商品没有需要手动使用的效果", 400)
 
         if path == "/api/focus/start":
             # 开始一个番茄。时长由服务端记，前端说什么都不信。
