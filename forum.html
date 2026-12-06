@@ -1771,6 +1771,82 @@
      这里补一条通用的，新加区块不用每次写内联样式。 */
   section > .panel { padding: 16px; margin-bottom: 16px; }
 
+  /* ---------------- 已解决 / 采纳 ---------------- */
+  /* 绿色 [已解决] 标签：列表和详情都要显眼，方便后人搜到 */
+  .tag-solved {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 7px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 800; letter-spacing: .02em;
+    background: rgba(47,158,106,.16); color: #1f8a5a;
+    border: 1px solid rgba(47,158,106,.3);
+    vertical-align: middle; margin-right: 6px;
+    white-space: nowrap;
+  }
+  body.ui-dark .tag-solved {
+    background: rgba(47,158,106,.22); color: #5fd694;
+    border-color: rgba(95,214,148,.35);
+  }
+  /* 提问类型标签 */
+  .tag-question {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 7px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 800;
+    background: rgba(255,159,67,.15); color: #b5651d;
+    border: 1px solid rgba(255,159,67,.32);
+    vertical-align: middle; margin-right: 6px;
+    white-space: nowrap;
+  }
+  body.ui-dark .tag-question { color: #ffb066; }
+
+  /* 被采纳的留言：绿色左边框 + 淡绿底 */
+  .reply.accepted {
+    border-left: 3px solid #2f9e6a !important;
+    background: rgba(47,158,106,.05);
+    border-radius: 0 12px 12px 0;
+  }
+  body.ui-dark .reply.accepted { background: rgba(47,158,106,.10); }
+  .accepted-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 800;
+    background: #2f9e6a; color: #fff;
+    margin-left: 8px;
+  }
+  /* 采纳按钮 */
+  .btn-accept {
+    font-size: 12px !important; padding: 3px 9px !important;
+  }
+  .btn-accept.on {
+    background: #2f9e6a !important; color: #fff !important;
+    border-color: transparent !important;
+  }
+
+  /* 发帖页的类型选择：两个大按钮，比下拉框直观 */
+  .kind-pick { display: flex; gap: 10px; }
+  .kind-opt {
+    flex: 1; padding: 11px 13px; border-radius: 11px;
+    border: 1.5px solid var(--line); background: rgba(255,255,255,.45);
+    cursor: pointer; transition: all .15s; text-align: left;
+  }
+  body.ui-dark .kind-opt { background: rgba(40,54,84,.45); }
+  .kind-opt:hover { border-color: #ffb347; }
+  .kind-opt.on {
+    border-color: #ff9f43;
+    background: linear-gradient(100deg, rgba(255,179,71,.14), rgba(255,138,61,.1));
+  }
+  .kind-opt b { display: block; font-size: 13.5px; font-weight: 800; color: var(--ink); }
+  .kind-opt span { display: block; font-size: 11.5px; color: var(--ink-faint); margin-top: 2px; }
+
+  .solved-banner {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 15px; border-radius: 11px; margin: 14px 0 0;
+    background: rgba(47,158,106,.10);
+    border: 1px solid rgba(47,158,106,.28);
+    font-size: 13px; color: #1f8a5a;
+  }
+  body.ui-dark .solved-banner { color: #5fd694; }
+  .solved-banner b { font-weight: 800; }
+
   /* ---------------- 番茄钟 ---------------- */
   .pomo {
     display: flex; align-items: center; gap: 18px;
@@ -3484,6 +3560,19 @@
   <section class="view" id="view-compose">
     <div class="composer glass">
       <h2 id="composeTitle">发一个新帖</h2>
+      <div class="field">
+        <label>这是个什么帖子</label>
+        <div class="kind-pick" id="cmpKindPick">
+          <div class="kind-opt on" data-kind="discuss">
+            <b>💬 讨论</b>
+            <span>分享笔记、心得、资料</span>
+          </div>
+          <div class="kind-opt" data-kind="question">
+            <b>❓ 提问</b>
+            <span>求助，有人答对后可以采纳</span>
+          </div>
+        </div>
+      </div>
       <div class="field">
         <label>标题</label>
         <input id="cmpTitle" type="text" maxlength="80" placeholder="用一句话说清楚你想讨论什么">
@@ -5314,6 +5403,40 @@
     mention: '提到了你', reply: '回复', like: '赞', task: '任务', system: '系统',
   };
 
+  // ---------------------------------------------------------------- 采纳答案
+
+  async function acceptReply(postId, replyId, on) {
+    const path = on ? '/api/post/accept' : '/api/post/unaccept';
+    const body = on ? { postId, replyId } : { postId };
+    try {
+      const r = await api(path, { method: 'POST', body });
+      if (!r.ok) throw new Error(r.error || '操作失败');
+      toast(on ? '已采纳，这个问题标记为已解决' : '已取消采纳');
+      openPost(postId);
+    } catch (e) {
+      toast('操作失败：' + (e.message || e), true);
+    }
+  }
+
+  // 给每条留言绑采纳按钮
+  function bindAcceptButtons(post) {
+    if (!post || post.kind !== 'question') return;
+    if (!state.me || post.uid !== state.me.id) return;
+    document.querySelectorAll('[data-accept]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const rid = btn.dataset.accept;
+        const already = post.acceptedReplyId === rid;
+        if (!already && post.acceptedReplyId &&
+            !confirm('已经采纳过别的回答了，换成这一条？')) return;
+        acceptReply(post.id, rid, !already);
+      };
+    });
+    // 取消采纳
+    const un = $('btnUnaccept');
+    if (un) un.onclick = () => acceptReply(post.id, '', false);
+  }
+
   // 拉一次当前用户收藏的全部帖子 id
   async function loadBookmarks() {
     bookmarks.clear();
@@ -6990,7 +7113,11 @@
       const tags = (p.tags || []).slice(0, 3).map(t => '<span class="tag">#' + esc(t) + '</span>').join('');
       return '<article class="post-card glass" data-id="' + esc(p.id) + '">' +
         '<div class="replycount">' + (p.replyCount || 0) + '<small>留言</small></div>' +
-        '<div><h3>' + (p.pinned ? '<span class="pin">📌 </span>' : '') +
+        '<div><h3>' +
+        // 已解决的提问排最前 —— 这是后人搜索时最想看到的信号
+        (p.solvedAt ? '<span class="tag-solved">✓ 已解决</span>' : '') +
+        (p.kind === 'question' && !p.solvedAt ? '<span class="tag-question">提问</span>' : '') +
+        (p.pinned ? '<span class="pin">📌 </span>' : '') +
         (p.locked ? '<span class="lock">🔒 </span>' : '') + esc(p.title) + '</h3>' +
         '<div class="excerpt">' + esc(p.excerpt || '') + '</div>' +
         '<div class="meta"><span class="cat">' + esc(cats[p.category] || p.category || '综合') + '</span>' + tags +
@@ -7044,11 +7171,21 @@
       (tags ? '<span class="dot"></span>' + tags : '') + '</div>' +
       // 标题发光：用积分兑换的特效，到期自动失效
       '<h1 class="' + (Number(p.glowUntil || 0) * 1000 > Date.now() ? 'title-glow' : '') +
-        '">' + esc(p.title) + '</h1>' +
+        '">' +
+        (p.solvedAt ? '<span class="tag-solved">✓ 已解决</span> ' : '') +
+        (p.kind === 'question' && !p.solvedAt
+          ? '<span class="tag-question">提问</span> ' : '') +
+        esc(p.title) + '</h1>' +
       '<div class="body md-body">' + renderMarkdown(p.body) + '</div>' +
       renderPostImages(p.images) +
       renderPostVideos(p.videos) +
       filesHTML(p.files) +
+      // 已解决时在操作区上方给个显眼提示
+      (p.solvedAt ? '<div class="solved-banner">' +
+        '<b>✓ 这个问题已解决</b>' +
+        '<span>楼主采纳了下面的回答，' +
+        '感谢 ' + esc((p.acceptedAuthor || '热心用户')) + '</span>' +
+        '</div>' : '') +
       '<div class="post-actions">' +
       '<button class="btn btn-sm btn-ghost btn-bookmark' +
         (bookmarks.has(p.id) ? ' on' : '') + '" id="btnBookmark" title="收藏到我的干货夹">' +
@@ -7186,20 +7323,34 @@
     $('replyHead').innerHTML = '<div class="meta" style="padding:0 4px"><b style="font-size:14px;color:var(--ink)">' +
       rows.length + ' 条留言</b></div>';
     $('replyList').innerHTML = rows.length
-      ? rows.map(x =>
-        '<div class="reply glass"><div class="rhead">' +
+      ? rows.map(x => {
+        // 采纳：只有楼主 + 提问帖 才有按钮
+        const isAccepted = p.acceptedReplyId === x.id;
+        const canAccept = p.kind === 'question' && state.me
+          && p.uid === state.me.id && !p.locked;
+        return '<div class="reply glass' + (isAccepted ? ' accepted' : '') + '">' +
+        '<div class="rhead">' +
         '<span class="author-mini"><span class="a">' + esc(initials(x.name)) + '</span>' +
         '<b style="color:var(--ink);font-size:13.5px">' + esc(x.name) + '</b></span>' +
+        (isAccepted ? '<span class="accepted-badge">✓ 已采纳</span>' : '') +
         '<span class="dot"></span><span style="font-size:12px;color:var(--ink-faint)">' + timeAgo(x.createdAt) + '</span>' +
         '<div style="flex:1"></div>' +
+        (canAccept && !isAccepted
+          ? '<button class="btn btn-sm btn-ghost btn-accept" data-accept="' + esc(x.id) +
+            '">采纳这个回答</button>' : '') +
+        (canAccept && isAccepted
+          ? '<button class="btn btn-sm btn-accept on" data-accept="' + esc(x.id) +
+            '">已采纳</button>' : '') +
         (x.canDelete ? '<button class="btn btn-sm btn-ghost btn-danger" data-rid="' + esc(x.id) + '">删除</button>' : '') +
         '</div><div class="rbody">' + esc(x.body) + '</div>' +
         renderReplyImages(x.images) + renderReplyVideos(x.videos) +
-        replyVoteBar(x) + '</div>').join('')
+        replyVoteBar(x) + '</div>';
+      }).join('')
       : '<div class="empty glass">还没有留言，来说点什么吧</div>';
     decorateGlass($('replyList'));
     bindImageZoom($('replyList'));
     bindReplyVotes($('replyList'));
+    bindAcceptButtons(p);
     $('replyList').querySelectorAll('button[data-rid]').forEach(b => {
       b.onclick = async () => {
         if (!confirm('删除这条留言？')) return;
@@ -7277,6 +7428,16 @@
       renderBasket('compose');
     }
     if (editPost && editPost.category) $('cmpCategory').value = editPost.category;
+    // 类型：编辑时沿用原帖，新建时重置成「讨论」
+    composeKind = (editPost && editPost.kind === 'question') ? 'question' : 'discuss';
+    const _kp = $('cmpKindPick');
+    if (_kp) {
+      _kp.querySelectorAll('.kind-opt').forEach(x =>
+        x.classList.toggle('on', x.dataset.kind === composeKind));
+      // 编辑时不让人改类型（已解决的帖子改成讨论会丢标签，容易困惑）
+      _kp.style.opacity = editPost ? '.5' : '1';
+      _kp.style.pointerEvents = editPost ? 'none' : '';
+    }
     $('cmpMsg').textContent = '';
     show('compose');
   }
@@ -7311,7 +7472,7 @@
     msg.textContent = '正在审核内容…';
     const r = state.editing
       ? await api('/api/post/update', { method: 'POST', body: { id: state.editing.id, title, body, category, tags, images, videos, files } })
-      : await api('/api/post', { method: 'POST', body: { title, body, category, tags, images, videos, files } });
+      : await api('/api/post', { method: 'POST', body: { title, body, category, tags, images, videos, files, kind: composeKind } });
     msg.textContent = '';
     if (!r.ok) { msg.textContent = r.error || '发布失败'; return; }
     toast(state.editing ? '已保存' : '发布成功');
@@ -8648,6 +8809,18 @@
     $('btnSaveProfile').onclick = saveProfile;
     $('btnRename').onclick = saveProfile;
     $('btnChangePw').onclick = changePassword;
+
+    // ---- 发帖类型（讨论 / 提问）
+    const kp = $('cmpKindPick');
+    if (kp) {
+      kp.querySelectorAll('.kind-opt').forEach(el => {
+        el.onclick = () => {
+          kp.querySelectorAll('.kind-opt').forEach(x => x.classList.remove('on'));
+          el.classList.add('on');
+          composeKind = el.dataset.kind || 'discuss';
+        };
+      });
+    }
 
     // ---- 番茄钟（按钮在个人中心，bind 时已经存在）
     pomoBind();

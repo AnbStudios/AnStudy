@@ -263,7 +263,9 @@ def media_payload(imgs, vids):
 
 # ---------------------------------------------------------------- posts
 def create_post(uid, name, title, body, category="general", tags=None,
-                images=None, videos=None, files=None):
+                images=None, videos=None, files=None, kind="discuss"):
+    # kind: discuss（讨论）/ question（提问）
+    # 提问帖可以「采纳」答案，采纳后标题显示 [已解决]
     title = _clean(title, TITLE_MAX)
     body = _clean(body, BODY_MAX)
     imgs = normalize_images(images)
@@ -299,6 +301,9 @@ def create_post(uid, name, title, body, category="general", tags=None,
         "createdAt": ts,
         "updatedAt": ts,
         "replyCount": 0,
+        "kind": ("question" if (kind or "").strip() == "question" else "discuss"),
+        "acceptedReplyId": "",
+        "solvedAt": 0,
         "lastReplyAt": ts,
         "pinned": False,
         "locked": False,

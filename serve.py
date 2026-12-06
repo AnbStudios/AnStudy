@@ -1036,6 +1036,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "createdAt": p.get("createdAt"), "lastReplyAt": p.get("lastReplyAt"),
                 "replyCount": p.get("replyCount", 0),
                 "pinned": bool(p.get("pinned")), "locked": bool(p.get("locked")),
+                # 「已解决」标签需要这两个字段，列表页才能显示
+                "kind": p.get("kind") or "discuss",
+                "solvedAt": int(p.get("solvedAt") or 0),
             } for p in page["posts"]]
             return self._ok(**page)
 
@@ -1264,6 +1267,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return None
             n = db_mod.clear_notifications(u["id"])
             return self._ok(deleted=n, unread=0)
+
+        if path == "/api/post/accept":
+            # 楼主采纳某条留言为正确答案
+            u = self._need_user()
+            if not u:
+                return None
+            pid = (body.get("postId") or "").strip()
+            rid = (body.get("replyId") or "").strip()
+            if not pid:
+                return self._err("缺 postId")
+            if not rid:
+                return self._err("缺 replyId")
+            ok, res = db_mod.accept_reply(pid, u["id"], rid)
+            if not ok:
+                code = 403 if "只有楼主" in str(res) else (
+                    404 if "不存在" in str(res) else 400)
+                return self._err(res, code)
+            print("   [接纳] %s 采纳了 %s/%s" % (u.get("name"), pid, rid),
+                  flush=True)
+            return self._ok(**res)
+
+        if path == "/api/post/unaccept":
+            # 取消采纳
+            u = self._need_user()
+            if not u:
+                return None
+            pid = (body.get("postId") or "").strip()
+            if not pid:
+                return self._err("缺 postId")
+            ok, res = db_mod.unaccept_reply(pid, u["id"])
+            if not ok:
+                code = 403 if "只有楼主" in str(res) else 404
+                return self._err(res, code)
+            return self._ok(**res)
 
         if path == "/api/focus/start":
             # 开始一个番茄。时长由服务端记，前端说什么都不信。
@@ -2242,10 +2279,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             u = self._need_user()
             if not u:
                 return None
-            p, err = fm.create_post(u["id"], u["name"], body.get("title", ""),
-                                    body.get("body", ""), body.get("category", "general"),
-                                    body.get("tags", []), body.get("images"),
-                                    body.get("videos"), body.get("files"))
+            p, err = fm.create_post(u["id"], u["name"],
+                                    body.get("title", ""),
+                                    body.get("body", ""),
+                                    body.get("category", "general"),
+                                    body.get("tags", []),
+                                    body.get("images"),
+                                    body.get("videos"),
+                                    body.get("files"),
+                                    # 提问帖可以采纳答案，采纳后标题显示 [已解决]
+                                    kind=(body.get("kind") or "discuss"))
             if err:
                 return self._err(err)
             # 词表已过，再过一道 AI 语义审核（拦闲聊和绕过的游戏话题）

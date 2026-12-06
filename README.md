@@ -82,6 +82,7 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Daily check-in | Points with streak bonus (5 base + 2/day, capped at 5 days) |
 | Bounty points | Post a task with a point reward; reward transfers on delivery |
 | User handles | Telegram-style `@handle`, case-sensitive, immutable after registration |
+| Solved marker | Post as a question; when the asker accepts an answer, the title gets a green [Solved] badge — easy to find later |
 | Focus timer | Pomodoro: 25 minutes, 20 points on completion. **Duration is measured server-side** — editing the client does nothing; capped at 8 per day |
 | Bookmarks | One-click save any post to a personal collection; revisit it from your profile. **Private** — nobody else sees what you saved |
 

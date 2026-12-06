@@ -231,6 +231,16 @@ _POST_GLOW = [
     ("glowUntil", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
+# 帖子类型与采纳（「已解决」标签）
+#   kind             discuss / question
+#   acceptedReplyId  被采纳的留言 id（空 = 未采纳）
+#   solvedAt         采纳时间（0 = 未解决）
+_POST_SOLVE = [
+    ("kind", "TEXT NOT NULL DEFAULT 'discuss'"),
+    ("acceptedReplyId", "TEXT NOT NULL DEFAULT ''"),
+    ("solvedAt", "INTEGER NOT NULL DEFAULT 0"),
+]
+
 # chat_messages 的列（老库也要补）
 _CHAT_PENDING = [
     ("seq", "INTEGER NOT NULL DEFAULT 0"),
@@ -239,7 +249,7 @@ _CHAT_PENDING = [
 
 def _migrate(conn):
     have = {r["name"] for r in conn.execute("PRAGMA table_info(posts)").fetchall()}
-    for name, decl in _PENDING_COLUMNS + _POST_GLOW:
+    for name, decl in _PENDING_COLUMNS + _POST_GLOW + _POST_SOLVE:
         if name not in have:
             conn.execute("ALTER TABLE posts ADD COLUMN %s %s" % (name, decl))
             print("   [db] posts 表补列：%s" % name, flush=True)
@@ -322,7 +332,9 @@ POST_FIELDS = ("id", "title", "body", "category", "tags", "images", "videos",
                "files",
                "uid", "name", "createdAt", "updatedAt", "lastReplyAt",
                "replyCount", "pinned", "locked",
-               "aiSummary", "aiModel", "aiAt", "aiFingerprint")
+               "aiSummary", "aiModel", "aiAt", "aiFingerprint",
+               # 帖子类型与采纳（「已解决」标签）
+               "kind", "acceptedReplyId", "solvedAt")
 
 JSON_FIELDS = ("tags", "images", "videos", "files")
 BOOL_FIELDS = ("pinned", "locked")
@@ -782,6 +794,7 @@ TEST_NAME_PREFIXES = (
     "dg_", "ib_", "mt_", "rt_", "fx_", "c101_", "gr_", "op_", "wb_", "wv_",
     "wdbg_", "bl_", "bla", "blb", "ic_", "alice", "bob", "u_test_", "u_aitest",
     "cacheuser", "bm_", "bm2_", "bmr_", "bmr2_", "bmw_", "dbg",
+    "soltest", "bms_", "bma_", "soA_", "soB_", "sa_", "sb_",
 )
 
 
@@ -1093,6 +1106,67 @@ def balance(uid):
     _ensure_balance_table(conn)
     row = conn.execute("SELECT points FROM balances WHERE uid=?", (uid,)).fetchone()
     return int(row["points"]) if row else 0
+
+
+# ---------------------------------------------------------------- 采纳（已解决）
+
+
+def accept_reply(postId, uid, replyId):
+    """
+    楼主采纳某条留言为该帖的正确答案。
+
+    返回 (ok, 结果 dict 或错误)。
+
+    校验：
+      1. 帖子存在
+      2. 调用者是楼主（只有楼主能判断「这个答案对不对」）
+      3. 留言确实属于这个帖子（否则跨帖伪造）
+    """
+    if not (postId and uid and replyId):
+        return False, "参数缺失"
+    conn = _connect()
+    post = conn.execute(
+        "SELECT uid, solvedAt FROM posts WHERE id=?", (postId,)).fetchone()
+    if not post:
+        return False, "帖子不存在"
+    if post["uid"] != uid:
+        return False, "只有楼主能采纳答案"
+    rep = conn.execute(
+        "SELECT id FROM replies WHERE id=? AND postId=?",
+        (replyId, postId)).fetchone()
+    if not rep:
+        return False, "这条留言不属于这个帖子"
+
+    now = int(time.time() * 1000)
+    conn.execute(
+        "UPDATE posts SET acceptedReplyId=?, solvedAt=? WHERE id=?",
+        (replyId, now, postId))
+    conn.commit()
+    return True, {"acceptedReplyId": replyId, "solvedAt": now}
+
+
+def unaccept_reply(postId, uid):
+    """取消采纳（点错了要能改）"""
+    if not (postId and uid):
+        return False, "参数缺失"
+    conn = _connect()
+    post = conn.execute("SELECT uid FROM posts WHERE id=?", (postId,)).fetchone()
+    if not post:
+        return False, "帖子不存在"
+    if post["uid"] != uid:
+        return False, "只有楼主能取消采纳"
+    conn.execute(
+        "UPDATE posts SET acceptedReplyId='', solvedAt=0 WHERE id=?",
+        (postId,))
+    conn.commit()
+    return True, {"acceptedReplyId": "", "solvedAt": 0}
+
+
+def is_solved(post):
+    """帖子是否已解决（传入一行 dict）"""
+    if not post:
+        return False
+    return bool(post.get("acceptedReplyId") or post.get("solvedAt"))
 
 
 # ---------------------------------------------------------------- 番茄钟
