@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+# --- 路径引导（重构时自动插入）---
+# 测试已从根目录移到 tests/，但测试里大量用 `os.path.join(HERE, "forum.html")`
+# 这种写法。这里把 HERE 重新定义成**仓库根**，
+# 覆盖下面原有的 `HERE = dirname(__file__)` —— 原代码一行不用改。
+import os as _os
+import sys as _sys
+HERE = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path.insert(0, HERE)                              # colorlog / db / ...
+_sys.path.insert(0, _os.path.join(HERE, "tools"))      # testenv
+# --- 引导结束 ---
+"""
+测试数据清理（安全版）
+
+**只删测试账号的数据，真实用户的数据一律不动。**
+
+以前的写法是：
+    DELETE FROM chat_messages      -- 删整张表！把真实用户对话也清了
+    DELETE FROM chat_sessions
+
+现在改成：先按用户名前缀圈出「测试账号」的 uid，再只删这些 uid 的会话/留言/帖子。
+不认识的账号（比如 AnxueP、用户父亲）永远不会被碰到。
+
+用法：
+    python cleanup_test_data.py            # 只看会删什么（默认 dry-run）
+    python cleanup_test_data.py --apply    # 真的删
+"""
+import glob
+import json
+import os
+import sys
+
+sys.path.insert(0, HERE)
+import colorlog as _cl
+_cl.install()
+
+import accounts as acct   # noqa: E402
+import db                 # noqa: E402
+
+# 测试脚本里用的用户名前缀（新增测试脚本要同步加到这里）
+TEST_PREFIXES = (
+    "t_", "pol_", "img_", "vid_", "aic_", "gd_", "e2e", "own_", "ui_", "gv",
+    "sec_", "key_", "ow_", "n_", "p_", "d_", "dbg", "tmx", "ph", "tut_",
+    "tut2_", "hist_", "hist2_", "dev",
+    # 个人中心测试用的
+    "prof_", "shows", "改名", "hist", "u_", "u2_", "u3_", "u4_", "u5_", "zhaoliu",
+    "case_", "wangwu",
+    # 液态玻璃开关 / AI 工具 / 个人中心测试用
+    "sw", "sz", "sp", "cc", "uit", "uic",
+    # 收藏（干货夹）与推送测试用
+    "bm_", "bm2_", "bmr_", "bmr2_", "bmw_", "ch_", "wv_", "ait_", "pt_", "pmw_", "pomo_", "sa_", "sb_", "sol_", "bms_", "bma_", "soA_", "soB_", "hl_", "hd_", "hx_", "hz_", "soltest", "mmd_", "fx_", "fc_", "badge", "t2", "ftstest", "ol_", "pm_", "fx_", "mmd_", "mdtest", "shopu", "u_shopsuite", "u_shopbonus", "u_shoptest", "pl_", "aitoolchk", "ebbing", "mm_", "u_eb_suite", "u_ebbtest", "own_", "u_shop_owner", "u_shop_poor2", "prof_", "shows",
+    # 附件 / 界面测试用
+    "fl_", "fa", "sw_", "lg_", "lgt_",
+    "pf_", "md_", "a365", "dy_", "pv_", "st_", "ss_",
+    # @提及 / 通知 / 信箱 / 诊断测试用
+    "nt_", "dg_", "ib_", "mt_", "rt_", "fx_", "c101_", "gr_", "op_", "wb_", "wv_", "wdbg_", "bl_", "bla", "blb", "ic_",
+)
+
+# 绝对不能删的账号（双保险，即使前缀匹配也不动）
+KEEP_NAMES = {"AnxueP"}
+
+
+def main():
+    apply = "--apply" in sys.argv
+    db.init()
+    conn = db._connect()
+
+    users = acct.load_users()
+    test_uids = []
+    kept = []
+    for uid, u in users.items():
+        name = (u.get("name") or "")
+        if name in KEEP_NAMES:
+            kept.append(name)
+            continue
+        if name.startswith(TEST_PREFIXES):
+            test_uids.append((uid, name))
+        else:
+            kept.append(name)
+
+    print("测试账号（将被清理）:", [n for _, n in test_uids] or "无")
+    print("保留的真实账号:", kept or "无")
+
+    if not test_uids:
+        print("\n没有测试账号，什么都不删。")
+        return 0
+
+    uids = [uid for uid, _ in test_uids]
+    qmarks = ",".join("?" * len(uids))
+
+    n_sess = conn.execute(
+        "SELECT COUNT(*) FROM chat_sessions WHERE uid IN (%s)" % qmarks, uids).fetchone()[0]
+    n_msg = conn.execute(
+        "SELECT COUNT(*) FROM chat_messages WHERE sessionId IN "
+        "(SELECT id FROM chat_sessions WHERE uid IN (%s))" % qmarks, uids).fetchone()[0]
+    n_posts = conn.execute(
+        "SELECT COUNT(*) FROM posts WHERE uid IN (%s)" % qmarks, uids).fetchone()[0]
+    n_replies = conn.execute(
+        "SELECT COUNT(*) FROM replies WHERE uid IN (%s)" % qmarks, uids).fetchone()[0]
+
+    print("\n将删除：会话 %d 个、消息 %d 条、帖子 %d 篇、留言 %d 条"
+          % (n_sess, n_msg, n_posts, n_replies))
+
+    if not apply:
+        print("\n[dry-run] 没有改动任何数据。加 --apply 才会真的删。")
+        return 0
+
+    with db._write_lock:
+        conn.execute(
+            "DELETE FROM chat_messages WHERE sessionId IN "
+            "(SELECT id FROM chat_sessions WHERE uid IN (%s))" % qmarks, uids)
+        conn.execute("DELETE FROM chat_sessions WHERE uid IN (%s)" % qmarks, uids)
+        conn.execute("DELETE FROM replies WHERE uid IN (%s)" % qmarks, uids)
+        conn.execute("DELETE FROM posts WHERE uid IN (%s)" % qmarks, uids)
+
+    # 移除账号（走 accounts 的原子写入）
+    for uid, name in test_uids:
+        users.pop(uid, None)
+    acct.save_users(users)
+
+    # 清理没人引用的上传文件
+    used = db.all_media_names()
+    freed = 0
+    for path in glob.glob(os.path.join(HERE, "uploads", "*")):
+        if os.path.basename(path) not in used:
+            os.remove(path)
+            freed += 1
+
+    print("\n已清理。剩余账号:", [u.get("name") for u in users.values()])
+    print("剩余帖子:", db.stats()["posts"], "| 清理上传文件:", freed)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

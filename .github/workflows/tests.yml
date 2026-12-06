@@ -78,7 +78,7 @@ jobs:
             Write-Host "=== $s ==="
             # 注意：不能用管道收集输出后再读 $LASTEXITCODE —— 管道会把它重置。
             # 先跑完拿到退出码，再打印输出。
-            $out = & python "$s.py" 2>&1
+            $out = & python "tests\$s.py" 2>&1
             $code = $LASTEXITCODE
             $out | ForEach-Object { $_ }
             $totalPass += ($out | Select-String -Pattern '^PASS ').Count

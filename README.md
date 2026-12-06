@@ -10,6 +10,40 @@ Currently in **Beta**.
 
 ---
 
+## Layout
+
+```
+xxwz/
+├── forum.html              frontend (single-file SPA)
+├── manifest.json           PWA manifest
+├── service-worker.js       PWA offline cache
+├── launch.py               launcher (every platform script calls it)
+├── .启动论坛.bat             Windows double-click
+├── .start.sh / .start.ps1  CLI launchers (bash / PowerShell)
+├── .启动论坛.command         macOS double-click
+├── .start.py               cross-platform self-check + launch
+├── serve.py                HTTP server (routes, SSE, static files)
+├── db.py                   SQLite data layer
+├── accounts.py             accounts (JSON storage)
+├── forum.py                posts / replies
+├── ai_*.py                 AI features (summary, quiz, tutor, guard)
+├── attachments.py          attachment parsing
+├── web_search.py / rag.py  web search / in-site retrieval
+├── colorlog.py             coloured terminal output
+├── content_policy.py       content policy
+├── tests/                  37 self-test suites, 1800+ assertions
+├── tools/                  dev tools (push, package, cleanup, migrate)
+├── assets/                 icons
+└── vendor/                 third-party (KaTeX, highlight.js, Mermaid)
+```
+
+Running the tests (server must be up first):
+
+```bash
+python tests/selftest.py            # smoke
+python tests/selftest_markdown.py   # one suite
+```
+
 ## Table of Contents
 
 - [Tech Stack](#tech-stack)

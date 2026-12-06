@@ -10,6 +10,40 @@
 
 ---
 
+## 目录结构
+
+```
+xxwz/
+├── forum.html              前端（单文件 SPA）
+├── manifest.json           PWA 清单
+├── service-worker.js       PWA 离线缓存
+├── launch.py               启动器（所有平台脚本都调它）
+├── .启动论坛.bat            Windows 双击启动
+├── .start.sh / .start.ps1  命令行启动（bash / PowerShell）
+├── .启动论坛.command         macOS 双击启动
+├── .start.py               跨平台自检 + 启动
+├── serve.py                 HTTP 服务（路由、SSE、静态文件）
+├── db.py                    SQLite 数据层
+├── accounts.py              账号（JSON 存储）
+├── forum.py                 帖子 / 留言
+├── ai_*.py                  AI 能力（摘要、出题、问答、审核）
+├── attachments.py           附件解析
+├── web_search.py / rag.py   联网检索 / 站内检索
+├── colorlog.py              终端彩色输出
+├── content_policy.py        内容策略
+├── tests/                  自测套件（37 个，1800+ 断言）
+├── tools/                  开发工具（推送、打包、清理、数据迁移）
+├── assets/                 图标
+└── vendor/                 第三方库（KaTeX、highlight.js、Mermaid）
+```
+
+自测怎么跑（服务需要先启动）：
+
+```bash
+python tests/selftest.py            # 冒烟
+python tests/selftest_markdown.py   # 单个套件
+```
+
 ## 目录
 
 - [技术栈](#技术栈)
