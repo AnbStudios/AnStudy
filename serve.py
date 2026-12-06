@@ -796,6 +796,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: GET
     def _api_get(self, path, q):
+        if path == "/api/word/list":
+            u = self._need_user()
+            if not u:
+                return None
+            qp = self._query()
+            due = (qp.get("due") or "") in ("1", "true", "yes")
+            try:
+                limit = int(qp.get("limit") or 100)
+            except (TypeError, ValueError):
+                limit = 100
+            cards = db_mod.word_list(u["id"], due_only=due,
+                                    limit=max(1, min(limit, 500)),
+                                    book=(qp.get("book") or None))
+            return self._ok(cards=cards, stats=db_mod.word_stats(u["id"]))
+
+        if path == "/api/text/list":
+            u = self._need_user()
+            if not u:
+                return None
+            qp = self._query()
+            due = (qp.get("due") or "") in ("1", "true", "yes")
+            cards = db_mod.text_list(u["id"], due_only=due,
+                                    subject=(qp.get("subject") or None))
+            return self._ok(cards=cards, stats=db_mod.text_stats(u["id"]))
+
+        if path == "/api/memory/overview":
+            # 三种卡片的合并概览（单词 / 课文 / 错题）
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(**db_mod.memory_overview(u["id"]))
+
         if path == "/api/shop/items":
             # 商品清单。登录了就带上余额/已购状态，没登录也能浏览。
             #
@@ -1485,6 +1517,74 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._ok(note="下次签到积分翻倍")
 
             return self._err("这件商品没有需要手动使用的效果", 400)
+
+        if path == "/api/word/add":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, res = db_mod.word_add(
+                u["id"], body.get("word", ""), body.get("meaning", ""),
+                body.get("phonetic", ""), body.get("pos", ""),
+                body.get("example", ""), body.get("book", ""))
+            if not ok:
+                return self._err(res, 400)
+            return self._ok(**res)
+
+        if path == "/api/word/bulk":
+            # 批量导入，一行一个，竖线分隔
+            u = self._need_user()
+            if not u:
+                return None
+            added, skipped, errs = db_mod.word_bulk_add(
+                u["id"], body.get("lines", ""), body.get("book", ""))
+            return self._ok(added=added, skipped=skipped, errors=errs[:20],
+                            stats=db_mod.word_stats(u["id"]))
+
+        if path == "/api/word/review":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, res = db_mod.word_review(
+                u["id"], (body.get("id") or "").strip(), body.get("quality", 4))
+            if not ok:
+                return self._err(res, 404 if "不存在" in str(res) else 400)
+            return self._ok(**res)
+
+        if path == "/api/word/delete":
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(**db_mod.word_delete(
+                u["id"], (body.get("id") or "").strip())[1])
+
+        if path == "/api/text/add":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, res = db_mod.text_add(
+                u["id"], body.get("title", ""), body.get("body", ""),
+                body.get("subject", "chinese"), body.get("grade", ""),
+                body.get("author", ""), body.get("hint", ""))
+            if not ok:
+                return self._err(res, 400)
+            return self._ok(**res)
+
+        if path == "/api/text/review":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, res = db_mod.text_review(
+                u["id"], (body.get("id") or "").strip(), body.get("quality", 4))
+            if not ok:
+                return self._err(res, 404 if "不存在" in str(res) else 400)
+            return self._ok(**res)
+
+        if path == "/api/text/delete":
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(**db_mod.text_delete(
+                u["id"], (body.get("id") or "").strip())[1])
 
         if path == "/api/focus/start":
             # 开始一个番茄。时长由服务端记，前端说什么都不信。

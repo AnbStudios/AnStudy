@@ -2029,6 +2029,125 @@
   .fw-labels span { line-height: 1.2; }
   .fw-labels span { flex: 1; min-width: 0; }
 
+  /* ---------------- 艾宾浩斯记忆 ---------------- */
+  .mem-overview {
+    display: grid; gap: 10px; margin-bottom: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  }
+  .mem-ov {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 14px 8px; border-radius: 12px;
+    border: 1px solid var(--line); background: rgba(255,255,255,.55);
+  }
+  body.ui-dark .mem-ov { background: rgba(30,42,66,.55); }
+  .mem-ov b { font-size: 21px; font-weight: 800; color: var(--ink); }
+  .mem-ov span { font-size: 11.5px; color: var(--ink-faint); }
+
+  .mem-tabs {
+    display: flex; gap: 6px; margin-bottom: 14px;
+    padding: 4px; border-radius: 12px;
+    background: rgba(255,255,255,.45); border: 1px solid var(--line);
+  }
+  body.ui-dark .mem-tabs { background: rgba(30,42,66,.45); }
+  .mem-tabs button {
+    flex: 1; padding: 8px 14px; border-radius: 9px; border: 0;
+    background: transparent; cursor: pointer;
+    font-size: 13.5px; font-weight: 700; color: var(--ink-soft);
+    font-family: inherit;
+  }
+  .mem-tabs button.on {
+    background: #fff; color: var(--ink);
+    box-shadow: 0 1px 4px rgba(60,90,140,.14);
+  }
+  body.ui-dark .mem-tabs button.on {
+    background: rgba(70,100,150,.5); color: #fff;
+  }
+
+  /* ---- 复习卡 ----
+     单词 / 课文都走这里。正面提示，背面答案。
+     和错题本的 3D 翻转不同：单词卡内容少，直接「点击显示」更轻快。 */
+  .mem-card {
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 26px 20px; border-radius: 14px;
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,.72);
+    text-align: center; min-height: 160px;
+    justify-content: center;
+  }
+  body.ui-dark .mem-card { background: rgba(30,42,66,.75); }
+  .mem-word {
+    font-size: 30px; font-weight: 800; color: var(--ink);
+    letter-spacing: .5px; line-height: 1.3;
+  }
+  .mem-phonetic {
+    font-size: 13px; color: var(--ink-faint);
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .mem-meaning {
+    font-size: 19px; font-weight: 700; color: #2f9e6a;
+    line-height: 1.6;
+  }
+  .mem-example {
+    font-size: 13px; color: var(--ink-soft); line-height: 1.7;
+    font-style: italic; padding: 8px 12px; border-radius: 8px;
+    background: rgba(0,0,0,.03);
+  }
+  body.ui-dark .mem-example { background: rgba(255,255,255,.05); }
+  /* 课文 */
+  .mem-text-title {
+    font-size: 22px; font-weight: 800; color: var(--ink);
+  }
+  .mem-text-meta { font-size: 12px; color: var(--ink-faint); }
+  .mem-text-body {
+    font-size: 14.5px; line-height: 2.1; color: var(--ink);
+    text-align: left; white-space: pre-wrap;
+    max-height: 340px; overflow-y: auto;
+    padding: 14px 16px; border-radius: 10px;
+    background: rgba(255,255,255,.6); border: 1px solid var(--line);
+  }
+  body.ui-dark .mem-text-body { background: rgba(20,30,48,.6); }
+  .mem-reveal-tip {
+    font-size: 12.5px; color: var(--ink-faint);
+    padding: 22px 0;
+  }
+  .mem-acts { display: flex; gap: 10px; justify-content: center; }
+  .mem-acts button { flex: 1; max-width: 190px; }
+  .mem-progress {
+    text-align: center; font-size: 12.5px; color: var(--ink-faint);
+  }
+
+  /* ---- 列表 ---- */
+  .mem-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 2px; border-bottom: 1px dashed var(--line);
+  }
+  .mem-row:last-child { border-bottom: 0; }
+  .mem-row .w { font-weight: 800; font-size: 14.5px; min-width: 96px; color: var(--ink); }
+  .mem-row .m { flex: 1; font-size: 13px; color: var(--ink-soft);
+                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mem-row .d { font-size: 11.5px; color: var(--ink-faint); white-space: nowrap; }
+  .mem-row .d.due { color: #d97706; font-weight: 700; }
+  .mem-row button {
+    border: 0; background: transparent; cursor: pointer;
+    color: var(--ink-faint); font-size: 15px; padding: 2px 6px;
+    font-family: inherit;
+  }
+  .mem-row button:hover { color: #c0392b; }
+
+  /* ---- 添加表单 ---- */
+  .mem-form .field { margin-bottom: 10px; }
+  .mem-form label {
+    display: block; font-size: 12.5px; font-weight: 700;
+    color: var(--ink-soft); margin-bottom: 5px;
+  }
+  .mem-form input[type=text],
+  .mem-form textarea,
+  .mem-form select {
+    width: 100%;
+  }
+  .mem-form .row2 { display: flex; gap: 10px; }
+  .mem-form .row2 > * { flex: 1; }
+
   /* ---------------- 积分商店 ---------------- */
   .shop-bal {
     font-size: 13px; font-weight: 700; color: var(--ink);
@@ -4248,6 +4367,70 @@
     </div>
   </section>
 
+  <!-- 艾宾浩斯记忆 -->
+  <section class="view" id="view-memory">
+    <div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-sm" id="btnMemoryBack">← 返回</button>
+      <b style="margin-left:4px">记忆</b>
+      <div style="flex:1"></div>
+      <button class="btn btn-sm btn-ghost" id="btnMemAdd">＋ 添加</button>
+    </div>
+
+    <!-- 概览条 -->
+    <div class="mem-overview" id="memOverview">
+      <div class="mem-ov"><b id="memDue">0</b><span>今日待复习</span></div>
+      <div class="mem-ov"><b id="memTotal">0</b><span>卡片总数</span></div>
+      <div class="mem-ov"><b id="memDone">0</b><span>今天已复习</span></div>
+      <div class="mem-ov"><b id="memAcc">0%</b><span>今日正确率</span></div>
+    </div>
+
+    <div class="mem-tabs" id="memTabs">
+      <button data-tab="word" class="on">背单词</button>
+      <button data-tab="text">课文背诵</button>
+    </div>
+
+    <!-- 复习区 -->
+    <div class="glass panel" id="memReviewPanel" style="padding:16px">
+      <div id="memReviewBox"><div class="empty">正在加载…</div></div>
+    </div>
+
+    <!-- 添加区 -->
+    <div class="glass panel" id="memAddPanel" style="padding:16px;margin-top:16px" hidden>
+      <div id="memAddForm"></div>
+    </div>
+
+    <!-- 卡片列表 -->
+    <div class="glass panel" style="padding:16px;margin-top:16px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <b style="font-size:15px" id="memListTitle">我的单词</b>
+        <span class="hintline" style="font-size:12px;color:var(--ink-faint)" id="memListTip"></span>
+        <div style="flex:1"></div>
+        <button class="btn btn-sm btn-ghost" id="btnMemBulk">批量导入</button>
+      </div>
+      <div id="memList"></div>
+    </div>
+
+    <!-- 批量导入 -->
+    <div class="glass panel" id="memBulkPanel" style="padding:16px;margin-top:16px" hidden>
+      <div style="margin-bottom:10px">
+        <b style="font-size:14px">批量导入单词</b>
+        <div class="hintline" style="font-size:12px;color:var(--ink-faint);margin-top:4px">
+          一行一个，用 <code>|</code> 分隔。最少两列：单词 | 释义。
+          完整格式：<code>单词 | 释义 | 音标 | 词性 | 例句</code>
+        </div>
+      </div>
+      <input id="memBulkBook" type="text" placeholder="词书名称（可选），如：考研核心" style="width:100%;margin-bottom:8px">
+      <textarea id="memBulkText" rows="8" placeholder="abandon | v. 放弃 | /əˈbændən/ | v. | He abandoned the plan.
+derive | v. 源于
+vague | adj. 模糊的"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn btn-sm btn-primary" id="btnMemBulkDo">导入</button>
+        <button class="btn btn-sm btn-ghost" id="btnMemBulkCancel">取消</button>
+      </div>
+      <div class="msg" id="memBulkMsg"></div>
+    </div>
+  </section>
+
   <!-- 积分商店 -->
   <section class="view" id="view-shop">
     <div class="toolbar" style="margin-bottom:14px">
@@ -4283,6 +4466,7 @@
       <button class="btn btn-sm" id="btnProfileBack">← 返回</button>
       <b style="margin-left:4px">个人中心</b>
       <div style="flex:1"></div>
+      <button class="btn btn-sm btn-ghost" id="btnOpenMemory">记忆</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenShop">积分商店</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenSettings">设置</button>
     </div>
@@ -5098,7 +5282,7 @@
   function show(v) {
     ['auth', 'forgot', 'list', 'post', 'compose', 'keygate', 'admin', 'tutor',
      'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks',
-     'shop'].forEach(k => {
+     'shop', 'memory'].forEach(k => {
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
@@ -9924,6 +10108,43 @@
     });
 
     // ---- 信箱 / 签到 / 任务
+    // 记忆（艾宾浩斯）
+    on('btnMemoryBack', () => show('list'));
+    on('btnOpenMemory', () => openMemory());
+    on('btnMemAdd', () => {
+      const p2 = $('memAddPanel');
+      if (!p2) return;
+      p2.hidden = !p2.hidden;
+      if (!p2.hidden) renderMemAddForm();
+    });
+    on('btnMemBulk', () => {
+      const b = $('memBulkPanel');
+      if (b) b.hidden = !b.hidden;
+    });
+    on('btnMemBulkCancel', () => {
+      const b = $('memBulkPanel');
+      if (b) b.hidden = true;
+    });
+    on('btnMemBulkDo', async () => {
+      const txt = ($('memBulkText') || {}).value || '';
+      const book = ($('memBulkBook') || {}).value || '';
+      const msg = $('memBulkMsg');
+      if (!txt.trim()) { if (msg) msg.textContent = '先粘贴点内容'; return; }
+      const r = await api('/api/word/bulk', { method: 'POST', body: { lines: txt, book: book } });
+      if (!r.ok) { if (msg) msg.textContent = r.error || '导入失败'; return; }
+      if (msg) {
+        msg.classList.add('ok');
+        msg.textContent = '成功导入 ' + r.added + ' 个' +
+          (r.skipped ? '，跳过重复 ' + r.skipped + ' 个' : '') +
+          (r.errors && r.errors.length ? '，' + r.errors.length + ' 行有问题' : '');
+      }
+      $('memBulkText').value = '';
+      loadMemCards(); renderMemList(); loadMemoryOverview();
+    });
+    Array.from(($('memTabs') || { children: [] }).children).forEach(b => {
+      b.onclick = () => switchMemTab(b.dataset.tab);
+    });
+
     // 积分商店
     on('btnShopBack', () => show('list'));
     on('btnOpenShop', () => openShop());
@@ -10012,6 +10233,288 @@
   }
 
   // ---------------------------------------------------------------- boot
+  // ---------------------------------------------------------------- 艾宾浩斯记忆
+  //
+  // 单词和课文共用一套复习引擎（后端 db.sm2），
+  // 前端只是两种卡片的展示不同：
+  //   单词  正面：单词 + 音标 + 词性；背面：释义 + 例句
+  //   课文  正面：标题 + 出处 + 提示；背面：全文
+  //
+  // 打分只有两档，映射到 SM-2 的 quality：
+  //   「记住了」-> 4（间隔正常增长）
+  //   「忘了」  -> 2（重置为 1 天）
+  // 不暴露 0-5 那套，太技术。
+
+  const mem = {
+    tab: 'word',        // word / text
+    cards: [], idx: 0,
+    revealed: false,
+    loading: false,
+    stats: null,
+  };
+
+  async function openMemory() {
+    if (!state.me) { toast('请先登录', true); show('auth'); return; }
+    show('memory');
+    await loadMemoryOverview();
+    await loadMemCards();
+    renderMemList();
+  }
+
+  async function loadMemoryOverview() {
+    try {
+      const r = await api('/api/memory/overview');
+      if (!r.ok) return;
+      const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+      set('memDue', r.due || 0);
+      set('memTotal', r.total || 0);
+      set('memDone', r.reviewedToday || 0);
+      set('memAcc', (r.accuracy || 0) + '%');
+      mem.overview = r;
+    } catch (e) {}
+  }
+
+  async function loadMemCards() {
+    mem.loading = true;
+    mem.revealed = false;
+    mem.idx = 0;
+    try {
+      const r = mem.tab === 'word'
+        ? await api('/api/word/list?due=1&limit=200')
+        : await api('/api/text/list?due=1');
+      mem.cards = (r && r.cards) || [];
+      mem.stats = (r && r.stats) || {};
+    } catch (e) {
+      mem.cards = [];
+    } finally {
+      mem.loading = false;
+    }
+    renderMemCard();
+  }
+
+  function renderMemCard() {
+    const box = $('memReviewBox');
+    if (!box) return;
+    const c = mem.cards[mem.idx];
+    if (!c) {
+      const st = mem.stats || {};
+      box.innerHTML = '<div class="empty">' +
+        (mem.tab === 'word'
+          ? '今天的单词都背完了 —— 共 ' + (st.total || 0) + ' 个<br>' +
+            '<span style="font-size:12.5px;color:var(--ink-faint)">' +
+            '新词用上面的「＋ 添加」或「批量导入」加进来</span>'
+          : '要背的课文都复习完了 —— 共 ' + (st.total || 0) + ' 篇') +
+        '</div>';
+      return;
+    }
+
+    if (mem.tab === 'word') {
+      box.innerHTML =
+        '<div class="mem-card">' +
+          '<div class="mem-word">' + escHtml(c.word) + '</div>' +
+          (c.phonetic ? '<div class="mem-phonetic">' + escHtml(c.phonetic) + '</div>' : '') +
+          (c.pos ? '<div class="mem-phonetic">' + escHtml(c.pos) + '</div>' : '') +
+          '<div id="memAnswer">' +
+            (mem.revealed
+              ? '<div class="mem-meaning">' + escHtml(c.meaning) + '</div>' +
+                (c.example ? '<div class="mem-example">' + escHtml(c.example) + '</div>' : '')
+              : '<div class="mem-reveal-tip">点一下看释义</div>') +
+          '</div>' +
+        '</div>';
+    } else {
+      const subj = c.subject === 'english' ? '英语' : '语文';
+      box.innerHTML =
+        '<div class="mem-card">' +
+          '<div class="mem-text-title">' + escHtml(c.title || '未命名') + '</div>' +
+          '<div class="mem-text-meta">' + subj +
+            (c.grade ? ' · ' + escHtml(c.grade) : '') +
+            (c.author ? ' · ' + escHtml(c.author) : '') + '</div>' +
+          '<div id="memAnswer">' +
+            (mem.revealed
+              ? '<div class="mem-text-body">' + escHtml(c.body || '') + '</div>'
+              : '<div class="mem-reveal-tip">' +
+                (c.hint ? escHtml(c.hint) : '想好了，点一下看原文') + '</div>') +
+          '</div>' +
+        '</div>';
+    }
+
+    // 点卡片 = 显示答案
+    const card = box.querySelector('.mem-card');
+    if (card) {
+      card.style.cursor = 'pointer';
+      card.onclick = (e) => {
+        if (e.target.closest('button')) return;
+        mem.revealed = !mem.revealed;
+        renderMemCard();
+      };
+    }
+
+    // 只有看过答案才给打分按钮 —— 没看就打分是自欺欺人
+    let acts = '';
+    if (mem.revealed) {
+      acts = '<div class="mem-acts">' +
+        '<button class="btn" data-q="2">忘了</button>' +
+        '<button class="btn btn-primary" data-q="4">记住了</button>' +
+        '</div>';
+    }
+    acts += '<div class="mem-progress">' + (mem.idx + 1) + ' / ' + mem.cards.length +
+      '　已复习 ' + (c.reps || 0) + ' 次　间隔 ' + (c.interval || 0) + ' 天</div>';
+    box.insertAdjacentHTML('beforeend', acts);
+
+    box.querySelectorAll('[data-q]').forEach(b => {
+      b.onclick = () => memReview(Number(b.dataset.q));
+    });
+  }
+
+  async function memReview(quality) {
+    const c = mem.cards[mem.idx];
+    if (!c) return;
+    const path = mem.tab === 'word' ? '/api/word/review' : '/api/text/review';
+    try {
+      const r = await api(path, { method: 'POST', body: { id: c.id, quality } });
+      if (r && r.ok !== false) {
+        toast(quality >= 3
+          ? ('记住了，' + r.interval + ' 天后复习')
+          : '明天再来一次');
+      }
+    } catch (e) {
+      toast('提交失败', true);
+    }
+    mem.idx++;
+    mem.revealed = false;
+    if (mem.idx >= mem.cards.length) {
+      onMemDone();
+    } else {
+      renderMemCard();
+    }
+  }
+
+  function onMemDone() {
+    mem.cards = [];
+    mem.idx = 0;
+    mem.revealed = false;
+    renderMemCard();
+    loadMemoryOverview();
+    renderMemList();
+  }
+
+  function renderMemList() {
+    const box = $('memList');
+    const title = $('memListTitle');
+    if (!box) return;
+    if (title) title.textContent = mem.tab === 'word' ? '我的单词' : '我的课文';
+    const tip = $('memListTip');
+    if (tip) tip.textContent = mem.tab === 'word' ? '点 ✕ 删除' : '';
+    const bulk = $('btnMemBulk');
+    if (bulk) bulk.hidden = mem.tab !== 'word';
+
+    const path = mem.tab === 'word' ? '/api/word/list?limit=300' : '/api/text/list';
+    api(path).then(r => {
+      const cards = (r && r.cards) || [];
+      if (!cards.length) {
+        box.innerHTML = '<div class="empty">还没有' +
+          (mem.tab === 'word' ? '单词' : '课文') + '</div>';
+        return;
+      }
+      const now = Date.now();
+      box.innerHTML = cards.map(c => {
+        const due = Number(c.next_review_at || 0) <= now;
+        if (mem.tab === 'word') {
+          return '<div class="mem-row">' +
+            '<span class="w">' + escHtml(c.word) + '</span>' +
+            '<span class="m">' + escHtml(c.meaning) + '</span>' +
+            '<span class="d' + (due ? ' due' : '') + '">' +
+              (due ? '待复习' : (c.interval || 0) + ' 天后') + '</span>' +
+            '<button data-del="' + escHtml(c.id) + '" title="删除">✕</button>' +
+          '</div>';
+        }
+        const subj = c.subject === 'english' ? '英语' : '语文';
+        return '<div class="mem-row">' +
+          '<span class="w">' + escHtml(c.title || '') + '</span>' +
+          '<span class="m">' + subj + (c.author ? ' · ' + escHtml(c.author) : '') + '</span>' +
+          '<span class="d' + (due ? ' due' : '') + '">' +
+            (due ? '待复习' : (c.interval || 0) + ' 天后') + '</span>' +
+          '<button data-del="' + escHtml(c.id) + '" title="删除">✕</button>' +
+        '</div>';
+      }).join('');
+      box.querySelectorAll('[data-del]').forEach(b => {
+        b.onclick = async () => {
+          if (!confirm('删除这张卡？（复习进度会一起没了）')) return;
+          const delPath = mem.tab === 'word' ? '/api/word/delete' : '/api/text/delete';
+          await api(delPath, { method: 'POST', body: { id: b.dataset.del } });
+          renderMemList();
+          loadMemoryOverview();
+        };
+      });
+    });
+  }
+
+  function switchMemTab(tab) {
+    mem.tab = tab;
+    document.querySelectorAll('#memTabs button').forEach(b =>
+      b.classList.toggle('on', b.dataset.tab === tab));
+    loadMemCards();
+    renderMemList();
+    const addForm = $('memAddForm');
+    if (addForm && !$('memAddPanel').hidden) renderMemAddForm();
+  }
+
+  function renderMemAddForm() {
+    const box = $('memAddForm');
+    if (!box) return;
+    if (mem.tab === 'word') {
+      box.innerHTML = '<div class="mem-form">' +
+        '<div class="field"><label>单词</label><input id="mwWord" type="text" placeholder="abandon"></div>' +
+        '<div class="row2">' +
+          '<div class="field"><label>音标（可选）</label><input id="mwPhon" type="text" placeholder="/əˈbændən/"></div>' +
+          '<div class="field"><label>词性（可选）</label><input id="mwPos" type="text" placeholder="v."></div>' +
+        '</div>' +
+        '<div class="field"><label>释义</label><input id="mwMean" type="text" placeholder="v. 放弃；抛弃"></div>' +
+        '<div class="field"><label>例句（可选）</label><input id="mwEx" type="text" placeholder="He abandoned the plan."></div>' +
+        '<div class="field"><label>词书（可选）</label><input id="mwBook" type="text" placeholder="考研核心"></div>' +
+        '<button class="btn btn-primary" id="btnMwSave" style="width:100%">添加</button>' +
+      '</div>';
+      $('btnMwSave').onclick = async () => {
+        const r = await api('/api/word/add', { method: 'POST', body: {
+          word: $('mwWord').value.trim(), meaning: $('mwMean').value.trim(),
+          phonetic: $('mwPhon').value.trim(), pos: $('mwPos').value.trim(),
+          example: $('mwEx').value.trim(), book: $('mwBook').value.trim(),
+        }});
+        if (!r.ok) { toast(r.error || '添加失败', true); return; }
+        toast(r.duplicate ? '这个词已经在了' : '已添加');
+        $('memAddPanel').hidden = true;
+        loadMemCards(); renderMemList(); loadMemoryOverview();
+      };
+    } else {
+      box.innerHTML = '<div class="mem-form">' +
+        '<div class="field"><label>科目</label>' +
+          '<select id="mtSubject"><option value="chinese">语文</option>' +
+          '<option value="english">英语</option></select></div>' +
+        '<div class="row2">' +
+          '<div class="field"><label>标题</label><input id="mtTitle" type="text" placeholder="赤壁赋"></div>' +
+          '<div class="field"><label>年级（可选）</label><input id="mtGrade" type="text" placeholder="高一上"></div>' +
+        '</div>' +
+        '<div class="field"><label>作者（可选）</label><input id="mtAuthor" type="text" placeholder="苏轼"></div>' +
+        '<div class="field"><label>要背的原文</label>' +
+          '<textarea id="mtBody" rows="6" placeholder="壬戌之秋，七月既望，苏子与客泛舟游于赤壁之下。"></textarea></div>' +
+        '<div class="field"><label>提示（可选，正面显示）</label>' +
+          '<input id="mtHint" type="text" placeholder="首句：壬戌之秋…"></div>' +
+        '<button class="btn btn-primary" id="btnMtSave" style="width:100%">添加</button>' +
+      '</div>';
+      $('btnMtSave').onclick = async () => {
+        const r = await api('/api/text/add', { method: 'POST', body: {
+          title: $('mtTitle').value.trim(), body: $('mtBody').value.trim(),
+          subject: $('mtSubject').value, grade: $('mtGrade').value.trim(),
+          author: $('mtAuthor').value.trim(), hint: $('mtHint').value.trim(),
+        }});
+        if (!r.ok) { toast(r.error || '添加失败', true); return; }
+        toast(r.duplicate ? '这篇已经在了' : '已添加');
+        $('memAddPanel').hidden = true;
+        loadMemCards(); renderMemList(); loadMemoryOverview();
+      };
+    }
+  }
+
   // ---------------------------------------------------------------- 积分商店
   //
   // 商品清单来自后端 shop_catalog()：价格/库存/已购状态都是算好的，

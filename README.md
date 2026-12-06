@@ -58,6 +58,7 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | LaTeX | Inline `$…$` and block `$$…$$` via locally vendored KaTeX |
 | Installable (PWA) | Add to home screen, standalone window, offline fallback page |
 | Diagrams | Write a ```mermaid block, rendered to an SVG flowchart / sequence diagram |
+| Vocabulary / recitation | Ebbinghaus curve (SM-2) for words and texts, bulk import, phonetic + examples |
 | Flashcard SRS | Sent wrong answers from AI quizzes to a deck, scheduled by SM-2 |
 | Achievements | 12 badges (posts / streak / accepted / focus / flashcards) |
 | Points shop | Pin a post, glow a title, undo a dislike, double check-in, limited badges |

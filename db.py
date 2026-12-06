@@ -176,6 +176,83 @@ CREATE TABLE IF NOT EXISTS badges (
     PRIMARY KEY (uid, badgeId)
 );
 
+-- 单词卡
+--
+-- 字段说明：
+--   word      要背的单词（正面）
+--   phonetic  音标，如 /ˈdɪkʃənri/
+--   pos       词性，如 n. / v. / adj.
+--   meaning   中文释义（背面）
+--   example   例句（帮你把词放进语境，比死记释义有效）
+--   book      词书/来源，比如「考研核心」「高中必修三」
+--   sm2 字段和 flashcards 一致
+CREATE TABLE IF NOT EXISTS word_cards (
+    id            TEXT PRIMARY KEY,
+    uid           TEXT NOT NULL,
+    word          TEXT NOT NULL,
+    phonetic      TEXT NOT NULL DEFAULT '',
+    pos           TEXT NOT NULL DEFAULT '',
+    meaning       TEXT NOT NULL,
+    example       TEXT NOT NULL DEFAULT '',
+    book          TEXT NOT NULL DEFAULT '',
+    next_review_at INTEGER NOT NULL DEFAULT 0,
+    interval      INTEGER NOT NULL DEFAULT 0,
+    ease_factor   REAL NOT NULL DEFAULT 2.5,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    lapses        INTEGER NOT NULL DEFAULT 0,
+    createdAt     INTEGER NOT NULL DEFAULT 0,
+    lastReviewedAt INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_word_due ON word_cards(uid, next_review_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_word_uniq ON word_cards(uid, book, word);
+
+-- 课文卡（语文 / 英语）
+--
+--   subject   chinese / english
+--   grade     年级，如「高二上」
+--   title     课文标题，如《赤壁赋》
+--   body      要背的原文（可以只填一段）
+--   hint      提示（段落首字、译文、要点）
+--
+-- 为什么正文单独存而不是塞 meaning：
+--   课文要「通读一遍再背」，正面展示标题 + 提示，
+--   背面展示全文。长度可能上千字，需要独立的展示区域。
+CREATE TABLE IF NOT EXISTS text_cards (
+    id            TEXT PRIMARY KEY,
+    uid           TEXT NOT NULL,
+    subject       TEXT NOT NULL DEFAULT 'chinese',
+    grade         TEXT NOT NULL DEFAULT '',
+    title         TEXT NOT NULL,
+    body          TEXT NOT NULL,
+    author        TEXT NOT NULL DEFAULT '',
+    hint          TEXT NOT NULL DEFAULT '',
+    next_review_at INTEGER NOT NULL DEFAULT 0,
+    interval      INTEGER NOT NULL DEFAULT 0,
+    ease_factor   REAL NOT NULL DEFAULT 2.5,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    lapses        INTEGER NOT NULL DEFAULT 0,
+    createdAt     INTEGER NOT NULL DEFAULT 0,
+    lastReviewedAt INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_text_due ON text_cards(uid, next_review_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_text_uniq ON text_cards(uid, subject, title);
+
+-- 复习流水：跨类型统计用
+--
+--   kind  word / text / flash
+--   记下每次打分，方便算「今天复习了多少」「正确率」
+CREATE TABLE IF NOT EXISTS review_logs (
+    id        TEXT PRIMARY KEY,
+    uid       TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    cardId    TEXT NOT NULL,
+    quality   INTEGER NOT NULL,
+    correct   INTEGER NOT NULL DEFAULT 0,
+    interval  INTEGER NOT NULL DEFAULT 0,
+    createdAt INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_revlog_uid ON review_logs(uid, createdAt);
+
 -- 错题本 / SRS 闪卡
 --
 -- 一张卡 = 一个知识点（问 + 答）。
@@ -1784,6 +1861,284 @@ def shop_consume(uid, itemId):
         except Exception:
             pass
         return False, str(e)[:80]
+
+
+# ---------------------------------------------------------------- 艾宾浩斯：单词 & 课文
+#
+# 两种卡共用 db.sm2，只是承载的字段不同。
+# 所有写操作都走 _ebbinghaus_review 这一个出口 ——
+# 三处复制粘贴打分逻辑，早晚会有一处忘了记 review_logs。
+
+WORD_MAX = 8000
+TEXT_MAX = 500
+
+
+def _log_review(conn, uid, kind, card_id, quality, correct, interval):
+    conn.execute(
+        "INSERT INTO review_logs (id, uid, kind, cardId, quality, correct, "
+        "interval, createdAt) VALUES (?,?,?,?,?,?,?,?)",
+        ("rl_" + secrets.token_hex(8), uid, kind, card_id, int(quality),
+         1 if correct else 0, int(interval), int(time.time() * 1000)))
+
+
+def word_add(uid, word, meaning, phonetic="", pos="", example="", book=""):
+    """加一个单词。同一个词书里同名单词不重复加。返回 (ok, 卡 或 错误)。"""
+    w = (word or "").strip()
+    m = (meaning or "").strip()
+    if not uid:
+        return False, "缺少用户"
+    if not w:
+        return False, "单词不能为空"
+    if not m:
+        return False, "释义不能为空"
+    if len(w) > 80:
+        return False, "单词太长"
+    book = (book or "").strip()[:40]
+
+    conn = _connect()
+    n = conn.execute("SELECT COUNT(*) AS n FROM word_cards WHERE uid=?",
+                     (uid,)).fetchone()["n"]
+    if int(n) >= WORD_MAX:
+        return False, "单词卡太多了（上限 %d）" % WORD_MAX
+
+    dup = conn.execute(
+        "SELECT id FROM word_cards WHERE uid=? AND book=? AND word=?",
+        (uid, book, w)).fetchone()
+    if dup:
+        return True, {"id": dup["id"], "duplicate": True}
+
+    now = int(time.time() * 1000)
+    cid = "w_" + secrets.token_hex(8)
+    conn.execute(
+        "INSERT INTO word_cards (id, uid, word, phonetic, pos, meaning, example, "
+        "book, next_review_at, createdAt) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (cid, uid, w, (phonetic or "").strip()[:80], (pos or "").strip()[:20],
+         m[:500], (example or "").strip()[:500], book, now, now))
+    conn.commit()
+    return True, {"id": cid}
+
+
+def word_bulk_add(uid, lines, book=""):
+    """
+    批量导入。每行格式：
+        单词 | 释义
+        单词 | 释义 | 音标 | 词性 | 例句
+    用竖线分隔（不用逗号，例句里常有逗号）。
+    返回 (成功数, 跳过数, 错误列表)。
+    """
+    added = skipped = 0
+    errors = []
+    for raw in (lines or "").split("\n"):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [x.strip() for x in line.split("|")]
+        if len(parts) < 2:
+            errors.append("格式不对：" + line[:30])
+            continue
+        w, m = parts[0], parts[1]
+        phon = parts[2] if len(parts) > 2 else ""
+        pos = parts[3] if len(parts) > 3 else ""
+        ex = parts[4] if len(parts) > 4 else ""
+        ok, res = word_add(uid, w, m, phon, pos, ex, book)
+        if ok:
+            if res.get("duplicate"):
+                skipped += 1
+            else:
+                added += 1
+        else:
+            errors.append("%s：%s" % (w[:20], res))
+    return added, skipped, errors
+
+
+def word_list(uid, due_only=False, limit=100, book=None):
+    if not uid:
+        return []
+    conn = _connect()
+    now = int(time.time() * 1000)
+    sql = "SELECT * FROM word_cards WHERE uid=?"
+    args = [uid]
+    if due_only:
+        sql += " AND next_review_at<=?"
+        args.append(now)
+    if book:
+        sql += " AND book=?"
+        args.append(book)
+    sql += " ORDER BY next_review_at ASC LIMIT ?"
+    args.append(max(1, min(int(limit), 500)))
+    return [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+
+
+def word_stats(uid):
+    if not uid:
+        return {"due": 0, "total": 0, "mastered": 0}
+    conn = _connect()
+    now = int(time.time() * 1000)
+    q = lambda sql, a: int(conn.execute(sql, a).fetchone()[0] or 0)
+    return {
+        "due": q("SELECT COUNT(*) FROM word_cards WHERE uid=? AND next_review_at<=?",
+                 (uid, now)),
+        "total": q("SELECT COUNT(*) FROM word_cards WHERE uid=?", (uid,)),
+        "mastered": q("SELECT COUNT(*) FROM word_cards WHERE uid=? AND interval>=21",
+                      (uid,)),
+    }
+
+
+def text_add(uid, title, body, subject="chinese", grade="", author="", hint=""):
+    """加一篇要背的课文。同科目同名不重复。"""
+    t = (title or "").strip()
+    b = (body or "").strip()
+    if not uid:
+        return False, "缺少用户"
+    if not t:
+        return False, "课文标题不能为空"
+    if not b:
+        return False, "要背的正文不能为空"
+    if len(b) > 20000:
+        return False, "正文太长（上限 2 万字）"
+    subj = "english" if (subject or "").lower().startswith("en") else "chinese"
+
+    conn = _connect()
+    n = conn.execute("SELECT COUNT(*) AS n FROM text_cards WHERE uid=?",
+                     (uid,)).fetchone()["n"]
+    if int(n) >= TEXT_MAX:
+        return False, "课文卡太多了（上限 %d）" % TEXT_MAX
+
+    dup = conn.execute(
+        "SELECT id FROM text_cards WHERE uid=? AND subject=? AND title=?",
+        (uid, subj, t)).fetchone()
+    if dup:
+        return True, {"id": dup["id"], "duplicate": True}
+
+    now = int(time.time() * 1000)
+    cid = "t_" + secrets.token_hex(8)
+    conn.execute(
+        "INSERT INTO text_cards (id, uid, subject, grade, title, body, author, "
+        "hint, next_review_at, createdAt) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (cid, uid, subj, (grade or "").strip()[:20], t[:120], b,
+         (author or "").strip()[:40], (hint or "").strip()[:300], now, now))
+    conn.commit()
+    return True, {"id": cid}
+
+
+def text_list(uid, due_only=False, limit=50, subject=None):
+    if not uid:
+        return []
+    conn = _connect()
+    now = int(time.time() * 1000)
+    sql = "SELECT * FROM text_cards WHERE uid=?"
+    args = [uid]
+    if due_only:
+        sql += " AND next_review_at<=?"
+        args.append(now)
+    if subject:
+        sql += " AND subject=?"
+        args.append("english" if str(subject).lower().startswith("en") else "chinese")
+    sql += " ORDER BY next_review_at ASC LIMIT ?"
+    args.append(max(1, min(int(limit), 200)))
+    return [dict(r) for r in conn.execute(sql, tuple(args)).fetchall()]
+
+
+def text_stats(uid):
+    if not uid:
+        return {"due": 0, "total": 0, "mastered": 0}
+    conn = _connect()
+    now = int(time.time() * 1000)
+    q = lambda sql, a: int(conn.execute(sql, a).fetchone()[0] or 0)
+    return {
+        "due": q("SELECT COUNT(*) FROM text_cards WHERE uid=? AND next_review_at<=?",
+                 (uid, now)),
+        "total": q("SELECT COUNT(*) FROM text_cards WHERE uid=?", (uid,)),
+        "mastered": q("SELECT COUNT(*) FROM text_cards WHERE uid=? AND interval>=21",
+                      (uid,)),
+    }
+
+
+def _ebbinghaus_review(table, kind, uid, cid, quality):
+    """
+    单词卡 / 课文卡的统一复习入口。
+
+    抽出来是因为两种卡的 sm2 流程一模一样，
+    唯一区别是表名。写两份必然有一份忘记记 review_logs。
+    """
+    if not uid or not cid:
+        return False, "参数缺失"
+    try:
+        q = int(quality)
+    except (TypeError, ValueError):
+        return False, "quality 要 0-5"
+    q = max(0, min(5, q))
+
+    conn = _connect()
+    row = conn.execute(
+        "SELECT * FROM %s WHERE id=? AND uid=?" % table, (cid, uid)).fetchone()
+    if not row:
+        return False, "卡片不存在"
+
+    iv, ef, rp, ok_answer = sm2(row["interval"], row["ease_factor"],
+                                row["reps"], q)
+    now = int(time.time() * 1000)
+    nxt = now + iv * 24 * 3600 * 1000
+    lapses = int(row["lapses"] or 0) + (0 if ok_answer else 1)
+
+    conn.execute(
+        "UPDATE %s SET interval=?, ease_factor=?, reps=?, lapses=?, "
+        "next_review_at=?, lastReviewedAt=? WHERE id=?" % table,
+        (iv, ef, rp, lapses, nxt, now, cid))
+    _log_review(conn, uid, kind, cid, q, ok_answer, iv)
+    conn.commit()
+    return True, {
+        "interval": int(iv), "ease": round(ef, 3), "reps": int(rp),
+        "correct": bool(ok_answer), "nextReviewAt": int(nxt), "lapses": lapses,
+    }
+
+
+def word_review(uid, cid, quality):
+    return _ebbinghaus_review("word_cards", "word", uid, cid, quality)
+
+
+def text_review(uid, cid, quality):
+    return _ebbinghaus_review("text_cards", "text", uid, cid, quality)
+
+
+def word_delete(uid, cid):
+    conn = _connect()
+    conn.execute("DELETE FROM word_cards WHERE id=? AND uid=?", (cid, uid))
+    conn.commit()
+    return True, {"deleted": True}
+
+
+def text_delete(uid, cid):
+    conn = _connect()
+    conn.execute("DELETE FROM text_cards WHERE id=? AND uid=?", (cid, uid))
+    conn.commit()
+    return True, {"deleted": True}
+
+
+def memory_overview(uid):
+    """
+    三种卡片的合并概览 —— 个人主页 / 今日复习用。
+    """
+    w = word_stats(uid)
+    t = text_stats(uid)
+    f = flash_stats(uid)
+    today_start = int(time.mktime(time.strptime(
+        time.strftime("%Y-%m-%d"), "%Y-%m-%d")) * 1000)
+    conn = _connect()
+    row = conn.execute(
+        "SELECT COUNT(*) AS n, SUM(correct) AS ok FROM review_logs "
+        "WHERE uid=? AND createdAt>=?", (uid, today_start)).fetchone()
+    reviewed_today = int(row["n"] or 0)
+    correct_today = int(row["ok"] or 0)
+    return {
+        "word": w, "text": t, "flash": f,
+        "due": w["due"] + t["due"] + f["due"],
+        "total": w["total"] + t["total"] + f["total"],
+        "reviewedToday": reviewed_today,
+        "correctToday": correct_today,
+        "accuracy": (round(correct_today * 100.0 / reviewed_today, 1)
+                     if reviewed_today else 0),
+    }
 
 
 # ---------------------------------------------------------------- 错题本 / SRS

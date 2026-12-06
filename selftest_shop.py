@@ -216,7 +216,13 @@ for route in ("/api/shop/items", "/api/shop/buy", "/api/shop/use"):
 check("匿名也能看目录", 'self.headers.get("Authorization")' in SERVE)
 
 check("有商店视图", 'id="view-shop"' in HTML)
-check("shop 在 views 列表里", "'shop']" in HTML or '"shop"' in HTML)
+# views 列表现在写成 ['...', 'shop', 'memory']，
+# 所以不能匹配 "'shop']" —— 用正则找数组里是否含 shop
+import re as _re
+_m = _re.search(r"\[\s*'auth'.*?\]\.forEach", HTML, _re.S)
+check("shop 在 views 列表里",
+      bool(_m) and "'shop'" in _m.group(0),
+      (_m.group(0)[:120] if _m else "没找到 views 数组"))
 check("有商店入口按钮", 'id="btnOpenShop"' in HTML)
 check("有开放函数", "function openShop" in JS)
 check("有渲染函数", "function renderShop" in JS)
