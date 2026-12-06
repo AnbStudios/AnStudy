@@ -291,6 +291,34 @@ def install():
             self._inner = inner
             self._buf = ""
 
+        # 把要写的文本压成底层流能接受的编码。
+        #
+        # 为什么必须做：
+        #   GitHub 的 Windows runner 控制台编码是 cp1252，
+        #   打印「表补列」这种中文会直接抛 UnicodeEncodeError，
+        #   而 print() 抛异常会把整个进程带崩 —— 之前 CI 里
+        #   serve.py 启动即退出就是这个原因，本地 chcp 936 复现不出来。
+        #   宁可打问号，也不能因为一行日志把服务搞挂。
+        def _safe(self, text):
+            enc = getattr(self._inner, "encoding", None)
+            if not enc:
+                return text
+            try:
+                text.encode(enc)
+                return text
+            except (UnicodeEncodeError, LookupError):
+                return text.encode(enc, "replace").decode(enc, "replace")
+
+        def _emit(self, text):
+            if not text:
+                return
+            try:
+                self._inner.write(self._safe(text))
+            except Exception:
+                # 连 replace 都写不进去（流已关闭等）就别再抛了，
+                # 日志写失败不该影响主流程
+                pass
+
         def write(self, s):
             if not s:
                 return 0
@@ -299,13 +327,13 @@ def install():
                 line, self._buf = self._buf.split("\n", 1)
                 # 先记进缓冲区（纯文本）
                 push(line)
-                self._inner.write((auto(line) if use_color else line) + "\n")
+                self._emit((auto(line) if use_color else line) + "\n")
             return len(s)
 
         def flush(self):
             if self._buf:
                 push(self._buf)
-                self._inner.write((auto(self._buf) if use_color else self._buf))
+                self._emit((auto(self._buf) if use_color else self._buf))
                 self._buf = ""
             try:
                 self._inner.flush()
@@ -316,6 +344,11 @@ def install():
             return getattr(self._inner, name)
 
     sys.stdout = ColorStdout(real)
+
+    # stderr 同理。traceback 里也会带中文路径，崩在打印上更冤枉。
+    real_err = sys.stderr
+    if not getattr(real_err, "_anstudy_color", False):
+        sys.stderr = ColorStdout(real_err)
 
 
 # ---------------------------------------------------------------- 服务端专用

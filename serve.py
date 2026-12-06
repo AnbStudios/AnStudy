@@ -39,6 +39,40 @@ import time
 import traceback
 import urllib.parse
 
+
+# ---------------------------------------------------------------- 输出编码兜底
+#
+# 为什么要有这一段：
+#   GitHub 的 Windows runner 控制台编码是 cp1252，编不了中文。
+#   下面 _migrate() 会打印「posts 表补列：xxx」，在 cp1252 下
+#   raise UnicodeEncodeError —— print 抛异常会把进程带崩，
+#   表现是 serve.py 一启动就退出，本地 chcp 936 完全复现不出来。
+#
+#   所以进任何业务代码之前，先把 stdout/stderr 切到 UTF-8，
+#   切不动再退回 errors="replace"：宁可打问号，也不能因为一行日志挂掉整个服务。
+def _force_utf8_streams():
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+            continue
+        except Exception:
+            pass
+        # 老解释器或已包装过的流：用支持替换编码的包装器顶上
+        try:
+            import io as _io
+            raw = getattr(stream, "buffer", None)
+            if raw is not None:
+                setattr(sys, name, _io.TextIOWrapper(
+                    raw, encoding="utf-8", errors="replace", line_buffering=True))
+        except Exception:
+            pass
+
+
+_force_utf8_streams()
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
