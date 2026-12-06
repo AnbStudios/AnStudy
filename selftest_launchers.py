@@ -3,11 +3,11 @@ r"""
 多系统启动脚本回归
 
 五个入口都指向同一份 launch.py：
-    启动论坛.bat        Windows 双击（batch）
-    start.ps1           Windows PowerShell
-    start.sh            Linux / macOS
-    启动论坛.command     macOS 双击
-    start.py            只要有 Python 就行
+    .启动论坛.bat        Windows 双击（batch）
+    .start.ps1           Windows PowerShell
+    .start.sh            Linux / macOS
+    .启动论坛.command     macOS 双击
+    .start.py            只要有 Python 就行
 
 重点检查的是「跨平台真的能用」而不只是「文件存在」：
   - bash 脚本必须是 LF 行尾（CRLF 会让 Linux/macOS 报 bad interpreter）
@@ -50,7 +50,7 @@ def read_text(name):
     return None if b is None else b.decode("utf-8", errors="replace")
 
 
-SCRIPTS = ["启动论坛.bat", "start.ps1", "start.sh", "启动论坛.command", "start.py"]
+SCRIPTS = [".启动论坛.bat", ".start.ps1", ".start.sh", ".启动论坛.command", ".start.py"]
 
 # ============================================================ A. 都存在
 print("--- A. 五个入口都在 ---")
@@ -60,7 +60,7 @@ for s in SCRIPTS:
 # ============================================================ B. 行尾
 print("\n--- B. 行尾（跨平台最容易踩的坑）---")
 # bash 脚本必须是 LF —— CRLF 会让 shebang 变成 `#!/usr/bin/env bash\r`
-for s in ("start.sh", "启动论坛.command"):
+for s in (".start.sh", ".启动论坛.command"):
     b = read_bytes(s)
     if b is None:
         check("%s 存在" % s, False)
@@ -69,7 +69,7 @@ for s in ("start.sh", "启动论坛.command"):
           "发现 CRLF，Linux/macOS 会报 bad interpreter")
 
 # shebang 必须在第一行且完整
-for s in ("start.sh", "启动论坛.command"):
+for s in (".start.sh", ".启动论坛.command"):
     t = read_text(s)
     if t:
         first = t.split("\n")[0].rstrip()
@@ -78,21 +78,21 @@ for s in ("start.sh", "启动论坛.command"):
 # ============================================================ C. 编码
 print("\n--- C. 编码 ---")
 # .ps1 必须带 BOM：没 BOM 的 UTF-8 会被 PowerShell 5.1 当 GBK 读
-b = read_bytes("start.ps1")
+b = read_bytes(".start.ps1")
 if b:
-    check("start.ps1 有 UTF-8 BOM",
+    check(".start.ps1 有 UTF-8 BOM",
           b[:3] == b"\xef\xbb\xbf",
           "没有 BOM，PowerShell 5.1 会把中文读成乱码")
 
 # .bat 必须纯 ASCII
-b = read_bytes("启动论坛.bat")
+b = read_bytes(".启动论坛.bat")
 if b:
     non_ascii = [x for x in b if x > 127]
-    check("启动论坛.bat 是纯 ASCII", len(non_ascii) == 0,
+    check(".启动论坛.bat 是纯 ASCII", len(non_ascii) == 0,
           "有 %d 个非 ASCII 字节" % len(non_ascii))
 
 # bash 脚本里要设编码，否则 Git Bash 下中文乱码
-for s in ("start.sh", "启动论坛.command"):
+for s in (".start.sh", ".启动论坛.command"):
     t = read_text(s) or ""
     check("%s 设置 LANG" % s, "LANG=" in t)
     check("%s 设置 PYTHONIOENCODING" % s, "PYTHONIOENCODING" in t)
@@ -115,28 +115,28 @@ for s in SCRIPTS:
 
 # ============================================================ E. 都指向 launch.py
 print("\n--- E. 都交给 launch.py（逻辑只有一份）---")
-for s in ("启动论坛.bat", "start.ps1", "start.sh", "启动论坛.command", "start.py"):
+for s in (".启动论坛.bat", ".start.ps1", ".start.sh", ".启动论坛.command", ".start.py"):
     t = read_text(s) or ""
     check("%s 调用 launch.py" % s, "launch.py" in t)
 
 # ============================================================ F. 找 Python 的方式一致
 print("\n--- F. 找 Python 的方式一致 ---")
-sh = read_text("start.sh") or ""
+sh = read_text(".start.sh") or ""
 check("sh 先看 DSH_PYTHON", "DSH_PYTHON" in sh)
 check("sh 再看 .venv", ".venv/bin" in sh)
 check("sh 最后用 PATH", "python3" in sh)
 check("sh 检查版本 >= 3.9", "3, 9" in sh or "(3,9)" in sh)
 
-ps = read_text("start.ps1") or ""
+ps = read_text(".start.ps1") or ""
 check("ps1 先看 DSH_PYTHON", "DSH_PYTHON" in ps)
 check("ps1 再看 .venv", ".venv\\Scripts" in ps or ".venv/Scripts" in ps)
 check("ps1 最后用 PATH", "python.exe" in ps)
 check("ps1 检查版本", "version_info" in ps)
 
-sp = read_text("start.py") or ""
-check("start.py 检查版本", "MIN_VER" in sp)
-check("start.py 检查必需文件", "check_files" in sp)
-check("start.py 检查端口", "check_port" in sp)
+sp = read_text(".start.py") or ""
+check(".start.py 检查版本", "MIN_VER" in sp)
+check(".start.py 检查必需文件", "check_files" in sp)
+check(".start.py 检查端口", "check_port" in sp)
 
 # ============================================================ G. launch.py 跨平台
 print("\n--- G. launch.py 跨平台 ---")
@@ -150,15 +150,15 @@ check("launch.py 把端口传给 serve.py", '"--port"' in lp)
 print("\n--- H. 实际运行 ---")
 PY = sys.executable
 
-# start.py --check
-r = subprocess.run([PY, os.path.join(HERE, "start.py"), "--check"],
+# .start.py --check
+r = subprocess.run([PY, os.path.join(HERE, ".start.py"), "--check"],
                    cwd=HERE, capture_output=True, text=True,
                    encoding="utf-8", errors="replace", timeout=60)
-check("start.py --check 通过", r.returncode == 0, r.stdout[-300:] + r.stderr[-200:])
-check("start.py 输出解释器路径", "解释器" in r.stdout or "Python" in r.stdout)
+check(".start.py --check 通过", r.returncode == 0, r.stdout[-300:] + r.stderr[-200:])
+check(".start.py 输出解释器路径", "解释器" in r.stdout or "Python" in r.stdout)
 
-# start.py 语法
-for s in ("start.py", "launch.py"):
+# .start.py 语法
+for s in (".start.py", "launch.py"):
     p = subprocess.run([PY, "-m", "py_compile", os.path.join(HERE, s)],
                        capture_output=True, text=True)
     check("%s 语法正确" % s, p.returncode == 0, p.stderr[-200:])
@@ -171,7 +171,7 @@ BASHES = [
 ]
 bash = next((b for b in BASHES if os.path.isfile(b)), None)
 if bash:
-    for s in ("start.sh", "启动论坛.command"):
+    for s in (".start.sh", ".启动论坛.command"):
         p = subprocess.run([bash, "-n", os.path.join(HERE, s)],
                            capture_output=True, text=True,
                            encoding="utf-8", errors="replace")

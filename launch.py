@@ -3,11 +3,11 @@ r"""
 一键启动 AnStudy（端口固定 8921）
 
 这个文件只做「启动」这一件事，三个平台的启动脚本都指向它：
-    启动论坛.bat        Windows 双击
-    start.ps1           Windows PowerShell（彩色、报错更清楚）
-    start.sh            Linux / macOS
-    启动论坛.command     macOS 双击
-    start.py            只要有 Python 就能跑，不依赖 bash/PowerShell
+    .启动论坛.bat        Windows 双击
+    .start.ps1           Windows PowerShell（彩色、报错更清楚）
+    .start.sh            Linux / macOS
+    .启动论坛.command     macOS 双击
+    .start.py            只要有 Python 就能跑，不依赖 bash/PowerShell
 
 不会自动打开浏览器 —— 只在窗口里打印地址，要访问自己点/复制。
 配合 frp 使用时直接走外网地址。
@@ -25,7 +25,7 @@ import urllib.request
 #     Windows cmd / Git Bash   GBK(936)
 #     Windows Terminal / 新版 PowerShell  UTF-8
 #     Linux / macOS             UTF-8
-#   不处理的话，在 Git Bash 里跑 start.sh 会看到一屏乱码（实测过）。
+#   不处理的话，在 Git Bash 里跑 .start.sh 会看到一屏乱码（实测过）。
 #
 # 做法：尽量把 stdout/stderr 切到 UTF-8；
 # 切不动（老终端）就退回 ASCII 化输出，至少不会出现乱码方块。

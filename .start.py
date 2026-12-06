@@ -6,15 +6,15 @@ r"""
   不是每个环境都有 bash，也不是每个都有 PowerShell。
   这个文件只要有 Python 就能跑，三个系统一致。
 
-    python start.py            # 启动
-    python start.py --check    # 只检查环境，不启动
+    python .start.py            # 启动
+    python .start.py --check    # 只检查环境，不启动
 
 和 launch.py 的关系：
   这个文件只负责「找 Python + 自检」，找到后把控制权交给 launch.py
   （真正的启动逻辑只有一份，避免三个平台各写一套走样）。
 
-  在 Linux/macOS 上，用 ./start.sh；
-  在 Windows 上，用 启动论坛.bat 或 start.ps1；
+  在 Linux/macOS 上，用 ./.start.sh；
+  在 Windows 上，用 .启动论坛.bat 或 .start.ps1；
   都没有的时候，用这个。
 """
 import os

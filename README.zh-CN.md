@@ -154,13 +154,13 @@ xxwz/
 
 | 系统 | 启动方式 |
 |------|----------|
-| Windows | 双击 `启动论坛.bat` |
-| Windows (PowerShell) | `.\start.ps1`（彩色输出，报错更清楚） |
-| Linux / macOS | `./start.sh` |
-| macOS | 双击 `启动论坛.command` |
-| 任意平台 | `python start.py`（不依赖 bash / PowerShell） |
+| Windows | 双击 `.启动论坛.bat` |
+| Windows (PowerShell) | `.\.start.ps1`（彩色输出，报错更清楚） |
+| Linux / macOS | `./.start.sh` |
+| macOS | 双击 `.启动论坛.command` |
+| 任意平台 | `python .start.py`（不依赖 bash / PowerShell） |
 
-首次用 bash 脚本可能需要 `chmod +x start.sh 启动论坛.command`。
+首次用 bash 脚本可能需要 `chmod +x .start.sh .启动论坛.command`。
 所有入口最终都调用同一个 `launch.py`，逻辑只有一份。
 
 服务启动在 **8921 端口**，会打印访问地址。**不会自动打开浏览器**。

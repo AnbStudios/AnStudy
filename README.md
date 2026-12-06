@@ -152,13 +152,13 @@ Double-click to launch, or run from a terminal:
 
 | Platform | How |
 |----------|-----|
-| Windows | double-click `启动论坛.bat` |
-| Windows (PowerShell) | `.\start.ps1` — coloured output, clearer errors |
-| Linux / macOS | `./start.sh` |
-| macOS | double-click `启动论坛.command` |
-| Any | `python start.py` — needs no bash or PowerShell |
+| Windows | double-click `.启动论坛.bat` |
+| Windows (PowerShell) | `.\.start.ps1` — coloured output, clearer errors |
+| Linux / macOS | `./.start.sh` |
+| macOS | double-click `.启动论坛.command` |
+| Any | `python .start.py` — needs no bash or PowerShell |
 
-On first use the bash scripts may need `chmod +x start.sh 启动论坛.command`.
+On first use the bash scripts may need `chmod +x .start.sh .启动论坛.command`.
 Every entry point ends up calling the same `launch.py`.
 
 The server starts on **port 8921** and prints the URL. It does **not** open a browser automatically.

@@ -38,7 +38,7 @@ HERE = """AnStudy - 首次运行说明
     安装时记得勾选 "Add Python to PATH"。
 
 二、启动
-    双击 启动论坛.bat
+    双击 .启动论坛.bat
     或者命令行：python launch.py
 
     服务启动在 8921 端口，浏览器打开：
@@ -131,7 +131,7 @@ def main():
     with zipfile.ZipFile(OUT_ZIP) as z:
         names = z.namelist()
         must = ["AnStudy/forum.html", "AnStudy/serve.py", "AnStudy/README.md",
-                "AnStudy/LICENSE", "AnStudy/启动论坛.bat", "AnStudy/首次运行说明.txt"]
+                "AnStudy/LICENSE", "AnStudy/.启动论坛.bat", "AnStudy/首次运行说明.txt"]
         for m in must:
             print("    %-40s %s" % (m, "✓" if m in names else "✗ 缺失"))
         # 确认没有敏感文件
