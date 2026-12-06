@@ -150,10 +150,18 @@ xxwz/
 
 **环境要求：** Windows + Python 3.9 以上（服务端本身跨平台，但启动脚本是 Windows 专用的）。
 
-```bat
-:: 双击 启动论坛.bat，或者在命令行里：
-python launch.py
-```
+双击启动，或者在命令行里跑：
+
+| 系统 | 启动方式 |
+|------|----------|
+| Windows | 双击 `启动论坛.bat` |
+| Windows (PowerShell) | `.\start.ps1`（彩色输出，报错更清楚） |
+| Linux / macOS | `./start.sh` |
+| macOS | 双击 `启动论坛.command` |
+| 任意平台 | `python start.py`（不依赖 bash / PowerShell） |
+
+首次用 bash 脚本可能需要 `chmod +x start.sh 启动论坛.command`。
+所有入口最终都调用同一个 `launch.py`，逻辑只有一份。
 
 服务启动在 **8921 端口**，会打印访问地址。**不会自动打开浏览器**。
 

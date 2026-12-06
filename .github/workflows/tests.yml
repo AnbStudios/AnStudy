@@ -68,7 +68,7 @@ jobs:
             'selftest_web', 'selftest_notify', 'selftest_features',
             'selftest_grade', 'selftest_provider', 'selftest_adminlog',
             'selftest_bookmark', 'selftest_focus', 'selftest_solved',
-            'selftest_highlight'
+            'selftest_highlight', 'selftest_launchers'
           )
           $failed = @()
           $totalPass = 0

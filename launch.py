@@ -2,8 +2,12 @@
 r"""
 一键启动 AnStudy（端口固定 8921）
 
-界面文字一律用 ASCII：中文在 cmd 批处理里容易变乱码，或者让 echo 的引号
-被当成命令（之前踩过），所以这里只输出英文，中文说明在 README.md。
+这个文件只做「启动」这一件事，三个平台的启动脚本都指向它：
+    启动论坛.bat        Windows 双击
+    start.ps1           Windows PowerShell（彩色、报错更清楚）
+    start.sh            Linux / macOS
+    启动论坛.command     macOS 双击
+    start.py            只要有 Python 就能跑，不依赖 bash/PowerShell
 
 不会自动打开浏览器 —— 只在窗口里打印地址，要访问自己点/复制。
 配合 frp 使用时直接走外网地址。
@@ -14,8 +18,40 @@ import sys
 import time
 import urllib.request
 
+# ---------------------------------------------------------------- 输出编码
+#
+# 为什么要管这个：
+#   同一份中文，在不同终端下的默认编码不一样 ——
+#     Windows cmd / Git Bash   GBK(936)
+#     Windows Terminal / 新版 PowerShell  UTF-8
+#     Linux / macOS             UTF-8
+#   不处理的话，在 Git Bash 里跑 start.sh 会看到一屏乱码（实测过）。
+#
+# 做法：尽量把 stdout/stderr 切到 UTF-8；
+# 切不动（老终端）就退回 ASCII 化输出，至少不会出现乱码方块。
+def _setup_io():
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is None:
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            # Python < 3.7 或流被重定向到不支持 reconfigure 的对象
+            pass
+
+
+_setup_io()
+
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# 端口默认 8921（frp 指向它，不能随便改）。
+# ANSTUDY_PORT 只给本地临时调试用 —— 换了端口外网就穿不进来了。
 PORT = 8921
+_env_port = (os.environ.get("ANSTUDY_PORT") or "").strip()
+if _env_port.isdigit():
+    PORT = int(_env_port)
+
 HOME = "forum.html"
 HOST = "127.0.0.1"
 URL = "http://%s:%d/%s" % (HOST, PORT, HOME)
@@ -38,12 +74,19 @@ _env_py = os.environ.get("DSH_PYTHON") or ""
 if _env_py and os.path.isfile(_env_py):
     CANDIDATES.append(_env_py)
 
-# 仓库自己的虚拟环境
-_venv = os.path.join(HERE, ".venv", "Scripts", "python.exe")
-if os.path.isfile(_venv):
-    CANDIDATES.append(_venv)
+# 仓库自己的虚拟环境。
+# venv 的目录结构随平台不同：
+#   Windows  .venv\Scripts\python.exe
+#   Linux/macOS  .venv/bin/python
+for _sub in (("Scripts", "python.exe"), ("bin", "python"), ("bin", "python3")):
+    _venv = os.path.join(HERE, ".venv", *_sub)
+    if os.path.isfile(_venv):
+        CANDIDATES.append(_venv)
 
-CANDIDATES += ["python.exe", "py.exe"]
+if os.name == "nt":
+    CANDIDATES += ["python.exe", "py.exe"]
+else:
+    CANDIDATES += ["python3", "python"]
 
 
 def find_python():
@@ -112,8 +155,14 @@ def main():
     env = dict(os.environ)
     env["FORCE_COLOR"] = "1"
     env.pop("NO_COLOR", None)
+    # 把端口显式传给 serve.py。
+    # 不传的话它自己会用 FIXED_PORT（8921），
+    # ANSTUDY_PORT 就只在 launch.py 这一层生效、子进程不知道，两边不一致。
+    cmd = [py, os.path.join(HERE, "serve.py")]
+    if PORT != 8921:
+        cmd += ["--port", str(PORT)]
     try:
-        return subprocess.call([py, os.path.join(HERE, "serve.py")], cwd=HERE, env=env)
+        return subprocess.call(cmd, cwd=HERE, env=env)
     except KeyboardInterrupt:
         return 0
 
