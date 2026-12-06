@@ -133,7 +133,11 @@ def main():
         print()
         print("  [ERROR] Port %d is used by another program." % PORT)
         print("          frp points to this port, so it cannot be changed.")
-        print("          Check who holds it:  netstat -ano | findstr :%d" % PORT)
+        # 按平台给对应的命令 —— 写死 netstat 在 macOS/Linux 上跑不起来
+        if os.name == "nt":
+            print("          Check who holds it:  netstat -ano | findstr :%d" % PORT)
+        else:
+            print("          Check who holds it:  lsof -i :%d" % PORT)
         print()
         return 1
 

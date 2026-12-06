@@ -187,6 +187,43 @@ if bash:
 else:
     print("     [i] 没有 bash，跳过语法检查")
 
+# ============================================================ I. 跨平台纯净度
+print("\n--- I. 运行时代码不能有平台专属依赖 ---")
+# 这些文件是 Mac/Linux 用户会真正执行的
+_RUNTIME = ["launch.py", "serve.py", "db.py", "accounts.py", "forum.py",
+            ".start.py"]
+for _f in _RUNTIME:
+    _p = os.path.join(HERE, _f)
+    if not os.path.isfile(_p):
+        check("%s 存在" % _f, False)
+        continue
+    _src = io.open(_p, encoding="utf-8").read()
+    # 1. 不能有盘符绝对路径
+    _drive = re.findall(r"""['"][A-Za-z]:[\\/]""", _src)
+    check("%s 没有盘符路径" % _f, not _drive, _drive[:3])
+    # 2. netstat/findstr 必须包在 os.name 分支里（否则 Mac 上提示错命令）
+    if "netstat" in _src:
+        # 只检查**代码行**里的 netstat —— 注释里提到它是说明文字，不算
+        # （第一版没排除注释，launch.py 那句「写死 netstat 在 macOS 上跑不起来」
+        #   被当成了实际问题，报了一次假错）
+        _bad = []
+        _lines = _src.split("\n")
+        for _i, _line in enumerate(_lines):
+            if "netstat" not in _line:
+                continue
+            if _line.strip().startswith("#"):
+                continue                      # 注释，跳过
+            _ctx = "\n".join(_lines[max(0, _i - 6):_i])
+            if 'os.name == "nt"' not in _ctx and "os.name == 'nt'" not in _ctx:
+                _bad.append(_i + 1)
+        check("%s 的 netstat 有平台分支" % _f, not _bad, _bad)
+
+# launch.py 找解释器必须同时覆盖 Windows 和 POSIX 布局
+_lp = io.open(os.path.join(HERE, "launch.py"), encoding="utf-8").read()
+check("launch.py 找 .venv/bin", '"bin", "python"' in _lp, "Linux/macOS 的 venv 布局")
+check("launch.py 找 .venv/Scripts", '"Scripts", "python.exe"' in _lp, "Windows 的 venv 布局")
+check("launch.py 按平台选解释器名", 'os.name == "nt"' in _lp)
+
 print()
 print(cl.ok("FAILED: 0") if not FAILS else cl.err("FAILED: %d" % len(FAILS)))
 sys.exit(1 if FAILS else 0)

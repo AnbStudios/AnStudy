@@ -2872,7 +2872,10 @@ def main():
         print("  [ERROR] " + err)
         if "占用" in (err or ""):
             print("          多半是已经有一个 AnStudy 在跑了。")
-            print("          查一下： netstat -ano | findstr :%d" % FIXED_PORT)
+            if os.name == "nt":
+                print("          查一下： netstat -ano | findstr :%d" % FIXED_PORT)
+            else:
+                print("          查一下： lsof -i :%d" % FIXED_PORT)
             print("          关掉旧的再启动；端口不能换，frp 指向的就是 %d。" % FIXED_PORT)
         print()
         try:

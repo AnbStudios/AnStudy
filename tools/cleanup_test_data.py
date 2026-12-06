@@ -82,8 +82,35 @@ def main():
     print("测试账号（将被清理）:", [n for _, n in test_uids] or "无")
     print("保留的真实账号:", kept or "无")
 
+    # ---- 清理孤儿会话（在「没有测试账号就退出」**之前**做）
+    #
+    # 为什么需要：
+    #   下面只删「现存测试账号」的会话。账号一旦被删掉，它的会话就再也不会
+    #   被认出来 —— uid 不在用户表里，永远进不了 test_uids，成了永久垃圾。
+    #   实测积了 46 个（都是 selftest_tutor 留下的）。
+    #
+    # 安全性：判据是「uid 在用户表里不存在」。真实用户的 uid 一定在表里，
+    # 所以这一步**不可能**删到真实数据。
+    valid_uids = set(users.keys())
+    orphans = [r[0] for r in conn.execute(
+        "SELECT id, uid FROM chat_sessions").fetchall()
+        if r[1] not in valid_uids]
+    if orphans:
+        print("\n孤儿会话（所属账号已不存在）: %d 个" % len(orphans))
+        if apply:
+            with db._write_lock:
+                q = ",".join("?" * len(orphans))
+                conn.execute(
+                    "DELETE FROM chat_messages WHERE sessionId IN (%s)" % q,
+                    orphans)
+                conn.execute("DELETE FROM chat_sessions WHERE id IN (%s)" % q,
+                             orphans)
+            print("  已清理")
+        else:
+            print("  [dry-run] 加 --apply 才会删")
+
     if not test_uids:
-        print("\n没有测试账号，什么都不删。")
+        print("\n没有测试账号，其他数据不动。")
         return 0
 
     uids = [uid for uid, _ in test_uids]
@@ -118,6 +145,7 @@ def main():
     for uid, name in test_uids:
         users.pop(uid, None)
     acct.save_users(users)
+
 
     # 清理没人引用的上传文件
     used = db.all_media_names()

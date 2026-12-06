@@ -66,7 +66,10 @@ before_msgs = conn.execute(
 
 # ---- 运行清理
 import subprocess
-r = subprocess.run([sys.executable, os.path.join(HERE, 'cleanup_test_data.py'), "--apply"],
+# 清脚本在重构时搬进了 tools/，原来写 HERE 找不到
+# （症状：清理根本没执行，测试账号全留着，三个断言一起挂）
+_cleaner = os.path.join(HERE, 'tools', 'cleanup_test_data.py')
+r = subprocess.run([sys.executable, _cleaner, "--apply"],
                    capture_output=True, text=True, encoding="utf-8")
 print("\n" + r.stdout.strip())
 if r.returncode != 0:
@@ -77,8 +80,13 @@ conn = db._connect()
 print("\n清理后：")
 fail = []
 
+# 只查**本测试造的那个会话**在不在。
+#
+# 原来查的是「AnxueP 名下有几个会话」，期望 1 ——
+# 但 AnxueP 本来就可能有自己的真实对话，一有就变成 2，误报「被误删」。
+# 断言的意图是「清理没删掉真实数据」，不是「AnxueP 只能有一个会话」。
 real_left = conn.execute(
-    "SELECT COUNT(*) FROM chat_sessions WHERE uid=?", (REAL_UID,)).fetchone()[0]
+    "SELECT COUNT(*) FROM chat_sessions WHERE id=?", (real_sid,)).fetchone()[0]
 test_left = conn.execute(
     "SELECT COUNT(*) FROM chat_sessions WHERE uid=?", (test_uid,)).fetchone()[0]
 print("  真实用户会话:", real_left, "(应为 1)")
