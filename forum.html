@@ -2093,6 +2093,240 @@
     .shop-grid { grid-template-columns: 1fr; }
   }
 
+  /* ---------------- 番茄钟：植物生长 ----------------
+     ------------------------------------------------------------------
+     用进度驱动八个阶段：种子 -> 破土 -> 子叶 -> 抽茎 -> 分枝 -> 开花 -> 结果 -> 成熟
+
+     生长怎么做出来的：
+       茎和叶都是 SVG path，用 stroke-dasharray = 路径长度、
+       stroke-dashoffset 从「全长」回到 0，线条就从根部一点点画出来 ——
+       这是最像真植物生长的做法，比缩放/淡入自然得多。
+
+     阶段怎么控制：
+       JS 只设置一个变量 --grow (0..1)，
+       CSS 用 calc() 把它换算成每个部件的局部进度。
+       这样浏览器只算样式，不重建 DOM。
+
+     为什么不用 emoji：
+       各系统字形不一样（Windows 彩色、部分 Linux 黑白），
+       而且没法做连续形变。
+     ------------------------------------------------------------------ */
+  .pomo-plant {
+    position: relative;
+    width: 132px;
+    height: 132px;
+    /* 下方留 30px 给计时数字 */
+    margin-bottom: 30px;
+    flex: 0 0 auto;
+    --grow: 0;
+  }
+  .pomo-plant svg {
+    width: 100%; height: 100%; display: block; overflow: visible;
+  }
+  /* 计时数字放在植物**下方**（absolute 负值会压到图上，实测字和土重叠） */
+  .pomo-plant .pomo-time {
+    position: absolute; left: 0; right: 0; bottom: -26px;
+    text-align: center;
+    font-size: 15px; font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink); letter-spacing: .5px;
+    text-shadow: 0 1px 3px rgba(255,255,255,.9);
+  }
+  body.ui-dark .pomo-plant .pomo-time {
+    text-shadow: 0 1px 4px rgba(0,0,0,.75);
+  }
+
+  /* ---- 土 ---- */
+  .pl-soil ellipse {
+    fill: #6b5340; opacity: .55;
+  }
+  body.ui-dark .pl-soil ellipse { fill: #4a3a2c; opacity: .7; }
+
+  /* ---- 种子 ----
+     0-8% 是种子；破土后缩掉 */
+  .pl-seed {
+    transform-origin: 50px 80px;
+    transition: opacity .5s ease, transform .5s ease;
+    opacity: 1;
+  }
+  .pl-seed ellipse {
+    fill: #a9743f;
+    stroke: #7d5330; stroke-width: 1.2;
+  }
+  .pl-seed-crack {
+    stroke: #5c3620; stroke-width: 1.2; fill: none;
+    stroke-linecap: round;
+    opacity: 0;
+    transition: opacity .3s;
+  }
+  /* 种子在「刚开始」时轻轻呼吸，暗示它还活着 */
+  .pomo.running .pl-seed { animation: seedBreathe 2.4s ease-in-out infinite; }
+  @keyframes seedBreathe {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.06); }
+  }
+  /* 破土后：种子裂开、淡出 */
+  .pomo-plant[data-stage="sprout"] .pl-seed,
+  .pomo-plant[data-stage="leaves"] .pl-seed,
+  .pomo-plant[data-stage="stem"] .pl-seed,
+  .pomo-plant[data-stage="branch"] .pl-seed,
+  .pomo-plant[data-stage="flower"] .pl-seed,
+  .pomo-plant[data-stage="fruit"] .pl-seed,
+  .pomo-plant[data-stage="ripe"] .pl-seed {
+    opacity: 0; transform: scale(.6);
+  }
+  .pomo-plant[data-stage="sprout"] .pl-seed-crack { opacity: 1; }
+
+  /* ---- 主茎 ----
+     路径长度约 39（M50 81 -> C... -> 50 42）。
+     留点余量用 42。 */
+  .pl-stem {
+    fill: none;
+    stroke: #4f9e3f; stroke-width: 3.2;
+    stroke-linecap: round;
+    stroke-dasharray: 42;
+    stroke-dashoffset: 42;
+    transition: stroke-dashoffset .55s ease;
+  }
+  /* 抽茎阶段：茎从 20% 画到 100% */
+  .pomo-plant[data-stage="stem"] .pl-stem { stroke-dashoffset: 30; }
+  .pomo-plant[data-stage="branch"] .pl-stem,
+  .pomo-plant[data-stage="flower"] .pl-stem,
+  .pomo-plant[data-stage="fruit"] .pl-stem,
+  .pomo-plant[data-stage="ripe"] .pl-stem { stroke-dashoffset: 0; }
+
+  /* ---- 叶子 ----
+     每片叶自己的「生长」用 scale + opacity。
+     刚破土时叶子很小，越长越大。 */
+  .pl-leaf {
+    fill: #63b84d;
+    stroke: #3d7b31; stroke-width: .8;
+    transform-box: fill-box;
+    transform-origin: center;
+    opacity: 0;
+    transform: scale(.2);
+    transition: opacity .45s ease, transform .5s cubic-bezier(.34,1.4,.64,1);
+  }
+  body.ui-dark .pl-leaf { fill: #59a847; stroke: #35692b; }
+
+  /* 子叶：破土就出现，之后一直留着（它是最早的两片） */
+  .pomo-plant[data-stage="sprout"] .pl-leaf-l1,
+  .pomo-plant[data-stage="sprout"] .pl-leaf-r1,
+  .pomo-plant[data-stage="leaves"] .pl-leaf-l1,
+  .pomo-plant[data-stage="leaves"] .pl-leaf-r1,
+  .pomo-plant[data-stage="stem"] .pl-leaf-l1,
+  .pomo-plant[data-stage="stem"] .pl-leaf-r1,
+  .pomo-plant[data-stage="branch"] .pl-leaf-l1,
+  .pomo-plant[data-stage="branch"] .pl-leaf-r1,
+  .pomo-plant[data-stage="flower"] .pl-leaf-l1,
+  .pomo-plant[data-stage="flower"] .pl-leaf-r1,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-l1,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-r1,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-l1,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-r1 {
+    opacity: 1; transform: scale(.55);
+  }
+  /* 子叶长到正常大小 */
+  .pomo-plant[data-stage="leaves"] .pl-leaf-l1,
+  .pomo-plant[data-stage="leaves"] .pl-leaf-r1,
+  .pomo-plant[data-stage="stem"] .pl-leaf-l1,
+  .pomo-plant[data-stage="stem"] .pl-leaf-r1,
+  .pomo-plant[data-stage="branch"] .pl-leaf-l1,
+  .pomo-plant[data-stage="branch"] .pl-leaf-r1,
+  .pomo-plant[data-stage="flower"] .pl-leaf-l1,
+  .pomo-plant[data-stage="flower"] .pl-leaf-r1,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-l1,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-r1,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-l1,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-r1 {
+    transform: scale(1);
+  }
+  /* 第二对叶：抽茎后出现 */
+  .pomo-plant[data-stage="branch"] .pl-leaf-l2,
+  .pomo-plant[data-stage="branch"] .pl-leaf-r2,
+  .pomo-plant[data-stage="flower"] .pl-leaf-l2,
+  .pomo-plant[data-stage="flower"] .pl-leaf-r2,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-l2,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-r2,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-l2,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-r2 {
+    opacity: 1; transform: scale(1);
+  }
+  /* 第三对叶：开花前出现 */
+  .pomo-plant[data-stage="flower"] .pl-leaf-l3,
+  .pomo-plant[data-stage="flower"] .pl-leaf-r3,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-l3,
+  .pomo-plant[data-stage="fruit"] .pl-leaf-r3,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-l3,
+  .pomo-plant[data-stage="ripe"] .pl-leaf-r3 {
+    opacity: 1; transform: scale(1);
+  }
+
+  /* ---- 花 ---- */
+  .pl-flower {
+    transform-box: fill-box; transform-origin: center;
+    opacity: 0; transform: scale(.3);
+    transition: opacity .4s ease, transform .45s cubic-bezier(.34,1.4,.64,1);
+  }
+  .pl-flower-p { fill: #ffd75e; }
+  .pl-flower-c { fill: #f0a92e; }
+  body.ui-dark .pl-flower-p { fill: #f5c84a; }
+  .pomo-plant[data-stage="flower"] .pl-flower {
+    opacity: 1; transform: scale(1);
+  }
+  /* 结果后花谢掉 */
+  .pomo-plant[data-stage="fruit"] .pl-flower,
+  .pomo-plant[data-stage="ripe"] .pl-flower {
+    opacity: 0; transform: scale(.2);
+  }
+
+  /* ---- 果实 ----
+     先青（fruit 阶段），后红（ripe 阶段）。
+     用 fill 过渡而不是换元素 —— 这样颜色是渐变的，像真的在熟 */
+  .pl-fruit {
+    transform-box: fill-box; transform-origin: center;
+    opacity: 0; transform: scale(.3);
+    transition: opacity .45s ease, transform .5s cubic-bezier(.34,1.4,.64,1);
+  }
+  .pl-fruit circle { fill: #8fc65a; transition: fill .8s ease; }
+  .pl-fruit-shine {
+    fill: none; stroke: rgba(255,255,255,.65);
+    stroke-width: 1.4; stroke-linecap: round;
+  }
+  .pl-fruit-stem {
+    fill: none; stroke: #4f9e3f; stroke-width: 1.6; stroke-linecap: round;
+  }
+  .pomo-plant[data-stage="fruit"] .pl-fruit,
+  .pomo-plant[data-stage="ripe"] .pl-fruit {
+    opacity: 1; transform: scale(1);
+  }
+  /* 成熟：变红 */
+  .pomo-plant[data-stage="ripe"] .pl-fruit circle { fill: #e2503c; }
+  /* 成熟后果子轻轻发光，给个「可以摘了」的信号 */
+  .pomo-plant[data-stage="ripe"] .pl-fruit {
+    filter: drop-shadow(0 0 5px rgba(226,80,60,.55));
+    animation: fruitGlow 2.2s ease-in-out infinite;
+  }
+  @keyframes fruitGlow {
+    0%, 100% { filter: drop-shadow(0 0 4px rgba(226,80,60,.4)); }
+    50%      { filter: drop-shadow(0 0 9px rgba(226,80,60,.75)); }
+  }
+
+  /* 减动效：全部关掉动画，只保留状态 */
+  body.ui-reduce .pl-seed,
+  body.ui-reduce .pl-fruit,
+  body.ui-reduce .pl-leaf,
+  body.ui-reduce .pl-flower,
+  body.ui-reduce .pl-stem {
+    animation: none !important;
+    transition-duration: .001ms !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pl-seed, .pl-fruit { animation: none !important; }
+  }
+
+  /* 旧的圆环规则保留一点点兼容（其他地方可能引用 --pct），
+     但 .pomo-ring 已经不在 DOM 里了 */
   /* ---------------- 番茄钟（主页右栏版） ---------------- */
   /* 右栏只有 ~270px，原来的 96px 圆环 + 横排信息放不下。
      改成竖排：圆环居中在上，信息在下。 */
@@ -2107,8 +2341,8 @@
     flex-direction: column; align-items: center;
     gap: 12px; padding: 0;
   }
-  .pomo-panel .pomo-ring {
-    width: 108px; height: 108px;
+  .pomo-panel .pomo-plant {
+    width: 132px; height: 132px;
   }
   .pomo-panel .pomo-time { font-size: 22px; }
   .pomo-panel .pomo-info { text-align: center; width: 100%; }
@@ -3505,7 +3739,46 @@
             <span class="pomo-tip">25 分钟 = 20 分</span>
           </div>
           <div class="pomo" id="pomoBox">
-            <div class="pomo-ring" id="pomoRing">
+            <!-- 植物：种子 -> 嫩芽 -> 植株 -> 开花 -> 结果。
+                 全部是 SVG，不用 emoji —— emoji 各系统字形不一致，
+                 也做不出「连续生长」的形变。 -->
+            <div class="pomo-plant" id="pomoPlant">
+              <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+                <!-- 土 -->
+                <g class="pl-soil">
+                  <ellipse cx="50" cy="85" rx="22" ry="4.5"/>
+                </g>
+                <!-- 种子的种皮（破土后裂开消失） -->
+                <g class="pl-seed">
+                  <ellipse cx="50" cy="80" rx="7" ry="9"/>
+                  <path class="pl-seed-crack" d="M50 72.5v4M47 74.5h6"/>
+                </g>
+                <!-- 主茎 -->
+                <path class="pl-stem" d="M50 81C50 66 50 54 50 42"/>
+                <!-- 子叶（最先长出的两片） -->
+                <path class="pl-leaf pl-leaf-l1" d="M49 68C42 66 36 69 34 74 41 75 47 73 49 68Z"/>
+                <path class="pl-leaf pl-leaf-r1" d="M51 68C58 66 64 69 66 74 59 75 53 73 51 68Z"/>
+                <!-- 主茎上的对生叶 -->
+                <path class="pl-leaf pl-leaf-l2" d="M49 57C42 54 35 56 32 62 40 64 46 62 49 57Z"/>
+                <path class="pl-leaf pl-leaf-r2" d="M51 57C58 54 65 56 68 62 60 64 54 62 51 57Z"/>
+                <path class="pl-leaf pl-leaf-l3" d="M49 47C43 44 37 46 34 51 41 53 46 51 49 47Z"/>
+                <path class="pl-leaf pl-leaf-r3" d="M51 47C57 44 63 46 66 51 59 53 54 51 51 47Z"/>
+                <!-- 花 -->
+                <g class="pl-flower">
+                  <circle class="pl-flower-c" cx="50" cy="37" r="3.2"/>
+                  <circle class="pl-flower-p" cx="50" cy="31.5" r="2.6"/>
+                  <circle class="pl-flower-p" cx="55" cy="34.5" r="2.6"/>
+                  <circle class="pl-flower-p" cx="53" cy="40.5" r="2.6"/>
+                  <circle class="pl-flower-p" cx="47" cy="40.5" r="2.6"/>
+                  <circle class="pl-flower-p" cx="45" cy="34.5" r="2.6"/>
+                </g>
+                <!-- 果实 -->
+                <g class="pl-fruit">
+                  <circle cx="50" cy="30" r="6.5"/>
+                  <path class="pl-fruit-shine" d="M47 27.5a3.6 3.6 0 0 1 3-1.8"/>
+                  <path class="pl-fruit-stem" d="M50 23.5v2.2"/>
+                </g>
+              </svg>
               <span class="pomo-time" id="pomoTime">25:00</span>
             </div>
             <div class="pomo-info">
@@ -6959,6 +7232,52 @@
 
   // ---------------------------------------------------------------- 番茄钟
 
+  // 番茄钟进度 -> 植物阶段
+  //
+  // 阈值不是均分的，按「生长感受」调：
+  //   前面种子的阶段要短（不然半分钟了还是颗种子，看不出在长）
+  //   抽茎到结果占大头（这是最好看的部分）
+  //
+  // 返回 [阶段名, 中文说明]。说明用于 pomoTitle。
+  const PLANT_STAGES = [
+    [0.00, 'seed',    '种子埋下了'],
+    [0.08, 'sprout',  '破土了'],
+    [0.20, 'leaves',  '长出子叶'],
+    [0.38, 'stem',    '在抽茎'],
+    [0.58, 'branch',  '在分枝'],
+    [0.74, 'flower',  '开花了'],
+    [0.86, 'fruit',   '结果了'],
+    [1.00, 'ripe',    '熟了，可以摘'],
+  ];
+
+  function plantStageOf(pct) {
+    // pct 是 0..1
+    let st = PLANT_STAGES[0];
+    for (const row of PLANT_STAGES) {
+      if (pct >= row[0]) st = row;
+      else break;
+    }
+    return st;
+  }
+
+  function plantUpdate(pct) {
+    const plant = $('pomoPlant');
+    if (!plant) return;
+    const [, name] = plantStageOf(pct);
+    // 只在阶段变化时才写 DOM，避免每 500ms 都触发样式重算
+    if (plant.dataset.stage !== name) {
+      plant.dataset.stage = name;
+    }
+    plant.style.setProperty('--grow', pct.toFixed(3));
+  }
+
+  function plantReset() {
+    const plant = $('pomoPlant');
+    if (!plant) return;
+    plant.dataset.stage = 'seed';
+    plant.style.setProperty('--grow', '0');
+  }
+
   function pomoFmt(min, sec) {
     return (min < 10 ? '0' : '') + min + ':' + (sec < 10 ? '0' : '') + sec;
   }
@@ -6975,6 +7294,7 @@
 
     if (left <= 0) {
       timeEl.textContent = '00:00';
+      plantUpdate(1);   // 长满：红透的番茄
       if (ring) { ring.style.setProperty('--pct', 100); ring.style.setProperty('--pct-fill', '100%'); }
       // 到点了：自动结束并领分
       pomoFinish(true);
@@ -6983,10 +7303,12 @@
     const m = Math.floor(left / 60000);
     const sec = Math.floor((left % 60000) / 1000);
     timeEl.textContent = pomoFmt(m, sec);
-    const pct = Math.min(100, (elapsed / total) * 100);
+    const pct100 = Math.min(100, (elapsed / total) * 100);
+    // 植物按进度生长（0..1）
+    plantUpdate(pct100 / 100);
     if (ring) {
-      ring.style.setProperty('--pct', pct.toFixed(1));
-      ring.style.setProperty('--pct-fill', pct.toFixed(1) + '%');
+      ring.style.setProperty('--pct', pct100.toFixed(1));
+      ring.style.setProperty('--pct-fill', pct100.toFixed(1) + '%');
     }
   }
 
@@ -7004,7 +7326,24 @@
     if (stop) stop.hidden = !running;
     const title = $('pomoTitle');
     const sub = $('pomoSub');
-    if (title) title.textContent = running ? '专注中，加油' : '准备好了就开始';
+    if (running) {
+      // 恢复运行中的会话时，按已过时间把植物拨到正确的阶段
+      // （用户可能是刷新页面/切回来，不能从种子重新长）
+      try {
+        if (pomo.startedAt) {
+          const total = pomo.target * 60 * 1000;
+          const el = Date.now() - pomo.startedAt;
+          plantUpdate(Math.max(0, Math.min(1, el / total)));
+        }
+      } catch (e) {}
+    } else {
+      plantReset();
+    }
+    if (title) title.textContent = running
+      ? (plantStageOf(pomo.startedAt
+          ? Math.min(1, (Date.now() - pomo.startedAt) / (pomo.target * 60000))
+          : 0)[2] + '…')
+      : '准备好了就开始';
     if (sub) {
       sub.textContent = running
         ? '关掉标签页也没关系，时间照样算。这段时间别切走。'
@@ -7068,6 +7407,8 @@
       pomo.sid = '';
       pomo.startedAt = 0;
       pomoRenderRunning();
+      // 完成的话让成熟的果子停留几秒再回到种子，给个「收获」的观感
+      setTimeout(() => { if (!pomo.sid) plantReset(); }, 3200);
       if (timeEl) timeEl.textContent = '25:00';
       setTimeout(() => {
         if (!pomo.sid && timeEl) timeEl.textContent = '25:00';

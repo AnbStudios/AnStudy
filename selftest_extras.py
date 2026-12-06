@@ -229,7 +229,7 @@ def _section_of(hay, eid):
     return sec
 
 
-for eid in ("pomoBox", "pomoTime", "pomoRing", "btnPomoStart"):
+for eid in ("pomoBox", "pomoTime", "pomoPlant", "btnPomoStart"):
     check("%s 在 view-list" % eid, _section_of(HTML, eid) == "list",
           _section_of(HTML, eid))
 
@@ -242,6 +242,32 @@ check("本周柱状函数存在", "renderPomoWeekMini" in JS)
 # 字段名对齐：后端给的是 week 不是 days
 check("读取 week 字段", "r.week" in JS)
 check("有紧凑样式", ".pomo-panel" in CSS)
+
+# 番茄钟植物：不用 emoji，用 SVG
+check("有植物容器", 'id="pomoPlant"' in HTML)
+check("植物是 SVG 画的", "pl-stem" in HTML and "<svg" in HTML)
+check("没有用 emoji 做植物",
+      not re.search(r"[\U0001F300-\U0001FAFF]", HTML[HTML.find('id="pomoPlant"'):
+                                                       HTML.find('id="pomoPlant"') + 4000]),
+      "植物区域不该有 emoji")
+for part in ("pl-seed", "pl-stem", "pl-leaf", "pl-flower", "pl-fruit"):
+    check("有 %s 部件" % part, part in CSS)
+# 八个阶段
+# seed 是初始状态，默认样式就是它（不需要显式选择器）；
+# 其余七个阶段必须有对应的 data-stage 规则
+check("种子的初始阶段名在 JS 里", "'seed'" in JS)
+for st in ("sprout", "leaves", "stem", "branch", "flower", "fruit", "ripe"):
+    check("阶段 %s 有样式" % st, ('data-stage="%s"' % st) in CSS)
+check("有阶段映射函数", "PLANT_STAGES" in JS)
+check("有 plantUpdate", "function plantUpdate" in JS)
+check("tick 里驱动植物", "plantUpdate(pct100 / 100)" in JS)
+check("距完成时植物长满", "plantUpdate(1)" in JS)
+check("结束后会重置", "plantReset" in JS)
+# 生长是靠 stroke-dashoffset 画出来的，不是缩放
+check("茎用 dashoffset 生长", "stroke-dashoffset" in CSS)
+# 减动效要能关掉
+check("减动效关闭植物动画", "body.ui-reduce .pl-seed" in CSS or
+      "body.ui-reduce .pl-fruit" in CSS)
 
 # ============================================================ G. 列表渲染
 print("\n--- G. 有序列表 ---")

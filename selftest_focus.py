@@ -197,14 +197,20 @@ check("伪造 sessionId -> 404", st == 404, st)
 # ============================================================ E. 前端
 print("\n--- E. 前端 ---")
 check("有番茄钟面板", 'id="pomoBox"' in HTML)
-check("有圆环", 'id="pomoRing"' in HTML)
+# 圆环已经换成植物生长图（种子 -> 嫩芽 -> 植株 -> 结果）。
+# 断言跟着改：检查植物容器而不是已经不存在的 pomoRing。
+check("有植物生长图", 'id="pomoPlant"' in HTML)
+check("植物是 SVG", "pl-stem" in HTML)
 check("有倒计时", 'id="pomoTime"' in HTML)
 check("有开始按钮", 'id="btnPomoStart"' in HTML)
 check("有放弃按钮", 'id="btnPomoStop"' in HTML)
 check("本周专注显示", 'id="pfFocusWeek"' in HTML)
 check("今日专注显示", 'id="pfFocusToday"' in HTML)
 check("7 天柱子容器", 'id="focusWeekBars"' in HTML)
-check("圆环用 conic-gradient", "conic-gradient" in CSS)
+# 进度不再是圆环填充，而是植物长大。
+# 检查生长靠 stroke-dashoffset 画出来（比缩放像真植物）。
+check("植物用 dashoffset 生长", "stroke-dashoffset" in CSS)
+check("有生长阶段", "PLANT_STAGES" in HTML)
 check("有运行中样式", ".pomo.running" in CSS)
 check("有 pomoTick", "function pomoTick" in JS)
 check("有 pomoStart", "async function pomoStart" in JS)
