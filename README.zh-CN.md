@@ -31,7 +31,7 @@ xxwz/
 ├── web_search.py / rag.py   联网检索 / 站内检索
 ├── colorlog.py              终端彩色输出
 ├── content_policy.py        内容策略
-├── tests/                  自测套件（37 个，1800+ 断言）
+├── tests/                  自测套件（39 个，1,882 项断言）
 ├── tools/                  开发工具（推送、打包、清理、数据迁移）
 ├── assets/                 图标
 └── vendor/                 第三方库（KaTeX、highlight.js、Mermaid）
@@ -180,10 +180,10 @@ xxwz/
 ├── data/               SQLite 数据库        （已 git 忽略）
 ├── uploads/            用户上传的媒体        （已 git 忽略）
 ├── ai_config.json      AI 密钥              （已 git 忽略）
-└── selftest_*.py       31 个测试套件
+└── selftest_*.py       39 个测试套件
 ```
 
-**代码规模：** 后端 17 个文件 / 8,846 行，前端单文件 8,562 行，测试 31 个套件 / 5,564 行。
+**代码规模：** 后端 15 个文件 / 10,765 行，前端单文件 11,319 行，测试 39 个套件 / 7,810 行。
 
 ---
 
@@ -255,7 +255,7 @@ API Key **永远不会**下发到浏览器 —— 后台只拿到 `abcd****wxyz`
 
 ## 测试
 
-31 个测试套件，约 1,300 项断言：
+39 个测试套件，1,882 项断言：
 
 ```bat
 python selftest.py                    :: 核心

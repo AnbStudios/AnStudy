@@ -67,12 +67,20 @@ try:
           ok is False and isinstance(msg, str) and len(msg) > 0, msg)
     print("     错误信息示例:", msg[:90])
 finally:
-    # 还原成「未配置」
+    # 还原成测试前的状态。
+    #
+    # 原来这里写的是 api_key = ""，把 Key 清空了。
+    # 后果：跑一次测试，站长的 AI Key 就没了，
+    # 之后所有依赖 AI 的套件全部 503（"还没有配置智谱 API Key"）。
+    # 实测过：一次全量回归之后 ai_config.json 的 api_key 变成空字符串。
+    #
+    # 正确做法：用开头存下的 saved（原 Key）写回去。
     cfg = ai.load_config()
-    cfg["api_key"] = ""
+    cfg["api_key"] = saved or ""
     cfg["models"] = ["glm-4-flash", "glm-4.5-flash"]
     ai.save_config(cfg)
-    print("\n[已还原 ai_config.json，Key 为空]")
+    print("\n[已还原 ai_config.json，Key %s]" %
+          ("保持不变" if saved else "为空（测试前就没配）"))
 
 print()
 print("FAILED: %d" % len(FAILS))
