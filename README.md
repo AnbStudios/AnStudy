@@ -305,7 +305,18 @@ AGPL rather than a permissive license on purpose: if you run a modified AnStudy 
 
 ## Credits
 
+### Visual and interaction reference
+
+AnStudy's "Liquid Glass" UI style and interaction ideas are inspired by
+[Void-Craft-Launcher--VCL](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL),
+an open-source project by XG. AnStudy and VCL are both released under
+[AGPL-3.0](./LICENSE).
+
+### Third-party components
+
 - Math rendering by [KaTeX](https://github.com/KaTeX/KaTeX) (MIT), vendored for offline use.
+- Syntax highlighting by [highlight.js](https://highlightjs.org/) (BSD-3-Clause), vendored.
+- Diagrams by [Mermaid](https://mermaid.js.org/) (MIT), vendored.
 - AI by [Zhipu GLM](https://open.bigmodel.cn/) and [DeepSeek](https://www.deepseek.com/) via [Ollama](https://ollama.com/).
 - Web search results come from public search pages.
 - Thanks to everyone who tested the forum and reported issues.

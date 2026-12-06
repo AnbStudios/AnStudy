@@ -307,7 +307,17 @@ python cleanup_test_data.py --apply   :: 清理测试账号（默认只做 dry-r
 
 ## 致谢
 
+### 视觉与交互参考
+
+本项目（AnStudy）的「液态玻璃 (Liquid Glass)」UI 视觉风格与交互灵感，参考自
+XG 开发的开源项目 [Void-Craft-Launcher--VCL](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL)，
+本项目与 VCL 采用相同的 [AGPL-3.0](./LICENSE) 开源协议。
+
+### 第三方组件
+
 - 公式渲染使用 [KaTeX](https://github.com/KaTeX/KaTeX)（MIT），已本地内置以支持离线使用
+- 代码高亮使用 [highlight.js](https://highlightjs.org/)（BSD-3-Clause），已本地内置
+- 流程图使用 [Mermaid](https://mermaid.js.org/)（MIT），已本地内置
 - AI 能力来自 [智谱 GLM](https://open.bigmodel.cn/) 与 [DeepSeek](https://www.deepseek.com/)（通过 [Ollama](https://ollama.com/)）
 - 联网检索结果来自公开搜索页面
 - 感谢参与测试和反馈问题的每一个人
