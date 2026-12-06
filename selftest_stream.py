@@ -122,12 +122,22 @@ check("closeLists 不重复补 </li>", "不能再补 </li>" in HTML or "不能�
 import subprocess
 NODE = r"C:\Program Files\nodejs\node.exe"
 if os.path.isfile(NODE):
+    # 只截取渲染必需的最小范围：
+    #   MD_KEYWORDS / LANG_ALIAS / escHtml / inline / closeLists / renderMarkdown
+    # 原来截到「附件」注释之前，会把几十个依赖 $ / api / toast 的函数一起塞进去，
+    # 那些在外面没有定义，脚本一跑就崩 —— 之前能过是运气，
+    # 加一个 highlightWithHljs 就暴露了。
     src_i = HTML.find("const MD_KEYWORDS")
-    src_j = HTML.find("  // ---------------------------------------------------------------- 附件")
+    src_j = HTML.find("  function bindMarkdown(", src_i)
+    if src_j < 0:
+        src_j = HTML.find("  // ---------------------------------------------------------------- 附件")
     md_src = HTML[src_i:src_j]
     tmp = os.path.join(os.environ.get("TEMP", "."), "_md_check.js")
     with io.open(tmp, "w", encoding="utf-8") as f:
-        f.write("const src = " + json.dumps(md_src) + ";\n"
+        f.write("// node 里没有 window / document，补个最小替身\n"
+                "globalThis.window = { addEventListener(){} };\n"
+                "globalThis.document = { querySelectorAll(){ return []; } };\n"
+                "const src = " + json.dumps(md_src) + ";\n"
                 "const {renderMarkdown} = new Function('toast', src + "
                 "'; return {renderMarkdown};')(function(){});\n"
                 "const cases = [\n"

@@ -7,6 +7,8 @@
 <!-- KaTeX：本地自托管，离线可用。defer 加载，不阻塞首屏 -->
 <link rel="stylesheet" href="/vendor/katex/katex.min.css" media="print" onload="this.media='all'">
 <script defer src="/vendor/katex/katex.min.js" onload="window.dispatchEvent(new Event('katexready'))"></script>
+<!-- 代码高亮：本地内置，离线可用；36 种语言 -->
+<script defer src="/vendor/highlight/highlight.min.js" onload="window.dispatchEvent(new Event('hljsready'))"></script>
 <link rel="icon" href="/assets/icon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/assets/icon-64.png" sizes="64x64" type="image/png">
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
@@ -2281,12 +2283,65 @@
   body.ui-dark .md-body .md-inline-code { background: rgba(255,255,255,.10); }
 
   /* 代码块 */
+  /* 代码块：固定暗色底 + 彩色字
+     ------------------------------------------------------------------
+     为什么固定暗色而不跟随主题：
+       暗色代码块是程序员的肌肉记忆（GitHub / Stack Overflow / MDN 都这样）。
+       浅色页面里一块暗色区域，眼睛一眼就知道「这是代码」，反而帮助阅读。
+       跟随主题会让代码块在浅色页里显得跳动，失去这个信号。
+
+     深色主题下底色再暗一档，避免和页面背景糊在一起。 */
   .md-code {
     margin: 0 0 14px; border-radius: 12px; overflow: hidden;
-    border: 1px solid var(--line);
-    background: rgba(246,249,255,.9);
+    border: 1px solid #2b3145;
+    background: #1a1d27;
   }
-  body.ui-dark .md-code { background: rgba(16,24,40,.72); border-color: rgba(120,150,200,.22); }
+  body.ui-dark .md-code { background: #14171f; border-color: #262c3d; }
+  .md-code pre { color: #d6deeb; }
+  body.ui-dark .md-code pre { color: #d6deeb; }
+
+  /* ---- highlight.js token 配色（VS Code Dark+ 风格）---- */
+  .hljs-keyword, .hljs-selector-tag, .hljs-literal,
+  .hljs-doctag { color: #c792ea; }                        /* 紫：关键字 */
+  .hljs-string, .hljs-regexp, .hljs-addition,
+  .hljs-attribute, .hljs-meta .hljs-string { color: #c3e88d; }   /* 绿：字符串 */
+  .hljs-number, .hljs-symbol, .hljs-bullet,
+  .hljs-variable, .hljs-template-variable { color: #f78c6c; }    /* 橙：数字/变量 */
+  .hljs-comment, .hljs-quote { color: #697098; font-style: italic; } /* 灰：注释 */
+  .hljs-function, .hljs-title, .hljs-title.function_,
+  .hljs-section { color: #82aaff; }                       /* 蓝：函数名 */
+  .hljs-class .hljs-title, .hljs-title.class_ { color: #ffcb6b; }  /* 黄：类名 */
+  .hljs-type, .hljs-built_in, .hljs-builtin-name { color: #ffcb6b; }
+  .hljs-attr, .hljs-property, .hljs-selector-attr,
+  .hljs-selector-class, .hljs-selector-id { color: #ffcb6b; }
+  .hljs-meta { color: #89ddff; }                          /* 青：预处理指令 */
+  .hljs-params { color: #d6deeb; }
+  .hljs-tag { color: #7fdbca; }
+  .hljs-name, .hljs-selector-pseudo { color: #f07178; }   /* 红：HTML 标签名 */
+  .hljs-operator, .hljs-punctuation { color: #89ddff; }
+  .hljs-deletion { color: #f07178; background: rgba(240,113,120,.12); }
+  .hljs-addition { color: #c3e88d; background: rgba(195,232,141,.12); }
+  .hljs-emphasis { font-style: italic; }
+  .hljs-strong { font-weight: 700; }
+
+  /* 代码块顶部语言条（暗色配套） */
+  .md-code-bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 12px; background: #151822;
+    border-bottom: 1px solid #2b3145;
+    font-size: 11.5px; color: #7d87a8;
+  }
+  body.ui-dark .md-code-bar { background: #10131a; border-bottom-color: #262c3d; }
+  .md-code-bar .lang { font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+  .md-code-bar .sp { flex: 1; }
+  .md-code-bar button {
+    background: transparent; border: 1px solid #2f3648; border-radius: 6px;
+    color: #94a0c0; font-size: 11.5px; padding: 2px 9px; cursor: pointer;
+    transition: all .14s;
+  }
+  .md-code-bar button:hover { background: #232839; color: #d6deeb; border-color: #3d465e; }
+  .md-code-bar button.run { color: #7fdbca; border-color: #2f4a46; }
+  .md-code-bar button.run:hover { background: #1a3230; }
   .md-code-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 8px 13px; font-size: 11.5px; font-weight: 700;
@@ -2303,10 +2358,13 @@
   .md-code pre {
     margin: 0; padding: 14px 16px; overflow-x: auto;
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 13px; line-height: 1.7; color: var(--ink);
+    font-size: 13px; line-height: 1.7;
+    /* 暗色底配浅色字 —— 这里是最终生效的那条，
+       上面单独写的 .md-code pre { color } 会被它覆盖 */
+    color: #d6deeb;
     -webkit-overflow-scrolling: touch;
   }
-  body.ui-dark .md-code pre { color: #dfe7f5; }
+  body.ui-dark .md-code pre { color: #d6deeb; }
   .md-code pre code { font-family: inherit; }
 
   /* 高亮配色：低饱和，和整体玻璃风格一致 */
@@ -4638,7 +4696,60 @@
   // 这样「数字高亮」的 \b\d+\b 和「关键字」的 \b\w+\b 都不会匹配到占位符本身。
   // 之前用 \u0000N\u0000，数字 N 会被再次包成 <span class="tok-num">，
   // 占位符就被破坏了，注释和字符串内容全丢。
+  // ------------------------------------------------------------------
+  // 代码高亮：优先用 highlight.js（本地内置，36 种语言）
+  //
+  // 结构：
+  //   highlight()      入口，原函数，只加了一行委托
+  //   highlightWithHljs()  hljs 版本
+  //   原函数体          手写版，作为 hljs 没加载完时的兜底
+  //
+  // 为什么要兜底：<script defer> 是异步的，
+  // Markdown 渲染可能早于 hljs 加载完。没有兜底时首屏代码是纯灰白，
+  // 等 hljs 到了才变色 —— 会闪一下。
+  // ------------------------------------------------------------------
+
+  // 语言别名 -> hljs 语言名
+  const HLJS_ALIAS = {
+    'c++': 'cpp', 'cc': 'cpp', 'cxx': 'cpp', 'h': 'c', 'hpp': 'cpp',
+    'py': 'python', 'py3': 'python', 'python3': 'python',
+    'js': 'javascript', 'jsx': 'javascript', 'ts': 'typescript',
+    'html': 'xml', 'htm': 'xml', 'vue': 'xml',
+    'sh': 'bash', 'shell': 'bash', 'zsh': 'bash',
+    'yml': 'yaml', 'md': 'markdown', 'rs': 'rust',
+    'cs': 'csharp', 'c#': 'csharp', 'golang': 'go'
+  };
+
+  function highlightWithHljs(code, lang) {
+    const hl = window.hljs;
+    if (!hl) return null;
+    const raw = (lang || '').toLowerCase();
+    const want = HLJS_ALIAS[raw] || raw;
+    if (want) {
+      try {
+        if (hl.getLanguage(want)) {
+          return hl.highlight(code, {
+            language: want, ignoreIllegals: true
+          }).value;
+        }
+      } catch (e) { return null; }
+      // 语言不支持时不要猜，交给兜底（保持和原来一样的观感）
+      return null;
+    }
+    // 没写语言：让 hljs 猜，命中度够高才用
+    if (code.length > 80) {
+      try {
+        const r = hl.highlightAuto(code);
+        if (r.relevance >= 5) return r.value;
+      } catch (e) {}
+    }
+    return null;
+  }
+
   function highlight(code, lang) {
+    // 有 hljs 就走新路径；拿不到结果再落到下面的手写实现
+    const viaHljs = highlightWithHljs(code, lang);
+    if (viaHljs !== null) return viaHljs;
     const key = LANG_ALIAS[(lang || '').toLowerCase()] || '';
     const kw = MD_KEYWORDS[key];
     const text = escHtml(code);
@@ -5063,6 +5174,23 @@
     html = html.replace(/\u0001B(\d+)B\u0001/g, (_, n) => blocks[Number(n)] || '');
     return html;
   }
+
+  // hljs 异步加载完后，给已经渲染出来的代码块补上高亮
+  window.addEventListener('hljsready', () => {
+    document.querySelectorAll('.md-code').forEach(box => {
+      const codeEl = box.querySelector('pre code');
+      if (!codeEl || codeEl.dataset.hljsDone) return;
+      const head = box.querySelector('.md-code-head span');
+      const lang = head ? head.textContent.trim().toLowerCase() : '';
+      const raw = codeEl.textContent;
+      const html = highlightWithHljs(raw, lang);
+      if (html === null) return;
+      try {
+        codeEl.innerHTML = html;
+        codeEl.dataset.hljsDone = '1';
+      } catch (e) {}
+    });
+  });
 
   // 渲染后给复制按钮挂事件、给代码块加语言色
   // 能在沙盒里运行的代码块类型

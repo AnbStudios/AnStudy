@@ -56,7 +56,7 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Attachments | Up to 6 files, 25 MB each. Text files are extracted and fed to the AI tools |
 | Markdown | Headings, bold, lists, tables, quotes, links — hand-written renderer, XSS-safe by escaping first |
 | LaTeX | Inline `$…$` and block `$$…$$` via locally vendored KaTeX |
-| Syntax highlighting | JS, Python, C, Go, Rust, SQL, with a copy button on every block |
+| Syntax highlighting | Bundled highlight.js 11 (36 languages, offline), dark theme with VS Code Dark+ colors, copy / run on every block |
 | Code sandbox | `html` / `js` blocks get a **Run** button that renders in an isolated iframe |
 
 ### AI
