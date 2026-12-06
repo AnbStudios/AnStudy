@@ -9,12 +9,22 @@
 <script defer src="/vendor/katex/katex.min.js" onload="window.dispatchEvent(new Event('katexready'))"></script>
 <!-- 代码高亮：本地内置，离线可用；36 种语言 -->
 <script defer src="/vendor/highlight/highlight.min.js" onload="window.dispatchEvent(new Event('hljsready'))"></script>
+<!-- 流程图 / 时序图：本地内置，离线可用 -->
+<script defer src="/vendor/mermaid/mermaid.min.js" onload="window.dispatchEvent(new Event('mermaidready'))"></script>
 <link rel="icon" href="/assets/icon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/assets/icon-64.png" sizes="64x64" type="image/png">
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
 <!-- iOS 添加到主屏幕用的图标，必须是 180x180 且不透明底 -->
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="theme-color" content="#a9f78f">
+
+<!-- PWA：可「添加到主屏幕」，像原生 App 一样全屏运行 -->
+<link rel="manifest" href="/manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="AnStudy">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="application-name" content="AnStudy">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   :root {
@@ -1773,6 +1783,111 @@
      这里补一条通用的，新加区块不用每次写内联样式。 */
   section > .panel { padding: 16px; margin-bottom: 16px; }
 
+  /* ---------------- 搜索高亮 ---------------- */
+  /* 匹配到的关键词用 <mark> 标出来。用背景色而不是下划线：
+     一屏可能十几个匹配，下划线会糊成一片。 */
+  mark.hit {
+    background: rgba(255,214,0,.45);
+    color: inherit; padding: 0 2px; border-radius: 3px;
+    font-weight: 700;
+  }
+  body.ui-dark mark.hit { background: rgba(255,214,0,.30); color: #fff8d0; }
+
+  /* ---------------- 错题本 / 闪卡 ---------------- */
+  .fc-wrap { display: flex; flex-direction: column; gap: 14px; }
+  /* 卡片：3D 翻转。正面题目，背面答案 */
+  .fc-card {
+    perspective: 1200px; cursor: pointer; min-height: 190px;
+  }
+  .fc-inner {
+    position: relative; width: 100%; min-height: 190px;
+    transform-style: preserve-3d; transition: transform .45s cubic-bezier(.4,.2,.2,1);
+  }
+  .fc-card.flipped .fc-inner { transform: rotateY(180deg); }
+  .fc-face {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 22px; border-radius: 14px;
+    backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    border: 1px solid var(--line); background: rgba(255,255,255,.72);
+  }
+  body.ui-dark .fc-face { background: rgba(30,42,66,.85); }
+  .fc-front::before {
+    content: '题目'; position: absolute; top: 12px; left: 16px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .1em;
+    color: var(--ink-faint);
+  }
+  .fc-back {
+    transform: rotateY(180deg);
+    background: rgba(232,246,255,.82);
+    border-color: rgba(80,150,220,.35);
+  }
+  body.ui-dark .fc-back { background: rgba(28,46,72,.9); }
+  .fc-back::before {
+    content: '答案'; position: absolute; top: 12px; left: 16px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .1em; color: #3d7ab8;
+  }
+  .fc-q, .fc-a {
+    font-size: 15px; line-height: 1.75; color: var(--ink);
+    text-align: center; word-break: break-word;
+  }
+  .fc-hint {
+    position: absolute; bottom: 10px; left: 0; right: 0;
+    text-align: center; font-size: 11.5px; color: var(--ink-faint);
+  }
+  /* 答题按钮：想起来 / 忘了 */
+  .fc-acts { display: flex; gap: 10px; justify-content: center; }
+  .fc-acts button { flex: 1; max-width: 180px; }
+  .fc-progress {
+    font-size: 12.5px; color: var(--ink-faint); text-align: center;
+  }
+
+  /* ---------------- 成就徽章 ---------------- */
+  .badge-grid {
+    display: grid; gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+  .badge-item {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 12px 6px; border-radius: 12px; text-align: center;
+    border: 1px solid var(--line); background: rgba(255,255,255,.5);
+    transition: all .15s;
+  }
+  body.ui-dark .badge-item { background: rgba(38,50,74,.5); }
+  /* 未获得：灰掉，但仍然显示 —— 让人知道还有什么可以拿 */
+  .badge-item.locked { opacity: .38; filter: grayscale(1); }
+  .badge-item.earned { border-color: #ffc94d; box-shadow: 0 2px 10px rgba(255,201,77,.22); }
+  .badge-item .ico { font-size: 24px; line-height: 1; }
+  .badge-item .nm { font-size: 11.5px; font-weight: 800; color: var(--ink); }
+  .badge-item .ds { font-size: 10px; color: var(--ink-faint); line-height: 1.4; }
+  /* 头像旁的小徽章条 */
+  .u-badges { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
+  .u-badges span { font-size: 13px; line-height: 1; }
+
+  /* ---------------- Mermaid 图 ---------------- */
+  /* 超宽图横向滚动，而不是撑破布局 */
+  .md-mermaid {
+    margin: 0 0 14px; padding: 14px; border-radius: 12px;
+    background: rgba(255,255,255,.55);
+    border: 1px solid var(--line);
+    overflow-x: auto; text-align: center;
+  }
+  body.ui-dark .md-mermaid { background: rgba(26,35,54,.6); }
+  .md-mermaid svg { max-width: 100%; height: auto; display: inline-block; }
+  /* 语法错误时把原因显示出来，别留空白块 */
+  .md-mermaid.err {
+    border-color: #e5a0a0; background: rgba(255,235,235,.6);
+    text-align: left; font-size: 12.5px; color: #a03030;
+  }
+  body.ui-dark .md-mermaid.err { background: rgba(80,30,30,.35); color: #ff9090; }
+  .md-mermaid.err b { display: block; margin-bottom: 4px; }
+  /* mermaid 还没加载完时，源码按等宽显示 */
+  .md-mermaid[data-pending] {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12.5px; white-space: pre-wrap; text-align: left;
+    color: var(--ink-faint);
+  }
+
   /* ---------------- 已解决 / 采纳 ---------------- */
   /* 绿色 [已解决] 标签：列表和详情都要显眼，方便后人搜到 */
   .tag-solved {
@@ -1913,6 +2028,54 @@
   }
   .fw-labels span { line-height: 1.2; }
   .fw-labels span { flex: 1; min-width: 0; }
+
+  /* ---------------- 番茄钟（主页右栏版） ---------------- */
+  /* 右栏只有 ~270px，原来的 96px 圆环 + 横排信息放不下。
+     改成竖排：圆环居中在上，信息在下。 */
+  .pomo-panel { padding: 14px !important; }
+  .pomo-head {
+    display: flex; align-items: baseline; gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pomo-head b { font-size: 14px; }
+  .pomo-tip { font-size: 11px; color: var(--ink-faint); }
+  .pomo-panel .pomo {
+    flex-direction: column; align-items: center;
+    gap: 12px; padding: 0;
+  }
+  .pomo-panel .pomo-ring {
+    width: 108px; height: 108px;
+  }
+  .pomo-panel .pomo-time { font-size: 22px; }
+  .pomo-panel .pomo-info { text-align: center; width: 100%; }
+  .pomo-panel .pomo-title { font-size: 13.5px; }
+  .pomo-panel .pomo-sub {
+    font-size: 11px; line-height: 1.5; margin-top: 3px;
+  }
+  .pomo-panel .pomo-acts {
+    flex-direction: column; gap: 8px; margin-top: 10px;
+  }
+  .pomo-panel .pomo-acts .btn { width: 100%; }
+  .pomo-panel .pomo-away { font-size: 11px; }
+  /* 本周小柱状：放最底下，一行放得下 */
+  .pomo-week {
+    display: flex; align-items: flex-end; gap: 3px; height: 26px;
+    margin-top: 12px; padding-top: 8px;
+    border-top: 1px dashed var(--line);
+  }
+  .pomo-week i {
+    flex: 1; background: rgba(88,162,222,.42);
+    border-radius: 2px 2px 0 0; min-height: 2px;
+    transition: height .3s ease;
+  }
+  .pomo-week i.today { background: #58a2de; }
+  /* 窄屏（平板竖屏）：右栏会沉到底部，番茄钟太宽就横向铺开 */
+  @media (max-width: 1100px) {
+    .pomo-panel .pomo { flex-direction: row; align-items: center; gap: 16px; }
+    .pomo-panel .pomo-info { text-align: left; }
+    .pomo-panel .pomo-acts { flex-direction: row; }
+    .pomo-panel .pomo-acts .btn { width: auto; flex: 1; }
+  }
 
   /* ---------------- 收藏（干货夹） ---------------- */
   /* 收藏按钮：未收藏是幽灵按钮，已收藏变琥珀色实心 —— 一眼能看出状态 */
@@ -2260,12 +2423,30 @@
   }
   body.ui-dark .md-body .md-quote { background: rgba(80,140,220,.14); }
 
-  .md-body .md-ul, .md-body .md-ol {
+  /* 列表缩进必须**不依赖父容器**。
+     坑：文件开头有全局 reset `* { margin: 0; padding: 0; }`，
+     它把 ol/ul 的序号缩进也清零了 —— 序号会被画到容器外面然后裁掉，
+     看起来就是「序号不见了」或者「全都挤在一起」。
+
+     原来只有 `.md-body .md-ul` 这条补丁，所以帖子正文正常，
+     但 RAG 回答（.rag-answer）和 AI 聊天气泡里的列表 padding 是 0，
+     序号看不见。
+     现在按类名直接兜住，不管外面套的是 <div class="body md-body">、
+     .rag-answer 还是聊天气泡。 */
+  .md-ul, .md-ol {
     margin: 0 0 12px; padding-left: 24px; font-size: 15px;
+    list-style-position: outside;
   }
-  .md-body .md-ul li, .md-body .md-ol li { margin: 5px 0; line-height: 1.8; }
-  .md-body .md-ul li::marker { color: var(--accent); }
-  .md-body .md-ol li::marker { color: var(--accent); font-weight: 700; }
+  .md-ul { list-style-type: disc; }
+  .md-ol { list-style-type: decimal; }
+  /* 嵌套列表：缩进递进，别和父级齐平 */
+  .md-ul .md-ul, .md-ul .md-ol,
+  .md-ol .md-ul, .md-ol .md-ol {
+    margin: 4px 0 4px; padding-left: 22px;
+  }
+  .md-ul li, .md-ol li { margin: 5px 0; line-height: 1.8; }
+  .md-ul li::marker { color: var(--accent); }
+  .md-ol li::marker { color: var(--accent); font-weight: 700; }
 
   .md-body a {
     color: var(--accent); text-decoration: none;
@@ -3253,6 +3434,30 @@
         <div class="pager" id="pager"></div>
       </div>
       <aside>
+        <!-- 专注番茄钟：放主页右栏，一进来就能开始 -->
+        <div class="panel glass pomo-panel">
+          <div class="pomo-head">
+            <b>专注番茄钟</b>
+            <span class="pomo-tip">25 分钟 = 20 分</span>
+          </div>
+          <div class="pomo" id="pomoBox">
+            <div class="pomo-ring" id="pomoRing">
+              <span class="pomo-time" id="pomoTime">25:00</span>
+            </div>
+            <div class="pomo-info">
+              <div class="pomo-title" id="pomoTitle">准备好了就开始</div>
+              <div class="pomo-sub" id="pomoSub">
+                关掉标签页也没关系，时间照样算。
+              </div>
+              <div class="pomo-acts">
+                <button class="btn btn-sm btn-primary" id="btnPomoStart">开始专注</button>
+                <button class="btn btn-sm btn-ghost" id="btnPomoStop" hidden>放弃</button>
+              </div>
+              <div class="pomo-away" id="pomoAway">检测到你切走了，专注时长不会增加。</div>
+            </div>
+          </div>
+          <div class="pomo-week" id="pomoWeekMini"></div>
+        </div>
         <div class="panel glass">
           <h4>数据</h4>
           <div class="stat-row">
@@ -3791,32 +3996,6 @@
       </aside>
     </div>
   
-    <!-- 番茄钟 -->
-    <div class="glass panel" style="margin-top:16px;padding:16px">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
-        <b style="font-size:15px">专注番茄钟</b>
-        <span class="hintline" style="font-size:12px;color:var(--ink-faint)">
-          满 25 分钟自动得 20 积分
-        </span>
-      </div>
-      <div class="pomo" id="pomoBox">
-        <div class="pomo-ring" id="pomoRing">
-          <span class="pomo-time" id="pomoTime">25:00</span>
-        </div>
-        <div class="pomo-info">
-          <div class="pomo-title" id="pomoTitle">准备好了就开始</div>
-          <div class="pomo-sub" id="pomoSub">
-            关掉标签页也没关系，时间照样算。这段时间别切走。
-          </div>
-          <div class="pomo-acts">
-            <button class="btn btn-sm btn-primary" id="btnPomoStart">开始专注</button>
-            <button class="btn btn-sm btn-ghost" id="btnPomoStop" hidden>放弃</button>
-          </div>
-          <div class="pomo-away" id="pomoAway">检测到你切走了，专注时长不会增加。</div>
-        </div>
-      </div>
-    </div>
-
     <!-- 我的收藏（干货夹） -->
     <div class="glass panel" style="margin-top:16px;padding:16px">
       <div class="pool-head" style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
@@ -3829,6 +4008,37 @@
       </div>
       <div class="bm-list" id="bmList"></div>
       <div id="bmPager" style="display:flex;gap:8px;justify-content:center;margin-top:14px"></div>
+    </div>
+
+    <!-- 今日复习（错题本 / SRS） -->
+    <div class="glass panel" style="margin-top:16px;padding:16px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+        <b style="font-size:15px">今日复习</b>
+        <span class="hintline" style="font-size:12px;color:var(--ink-faint)">
+          按遗忘曲线安排，答对后间隔越来越长
+        </span>
+        <div style="flex:1"></div>
+        <span id="fcStats" style="font-size:12.5px;color:var(--ink-faint)"></span>
+        <button class="btn btn-sm btn-ghost" id="btnFcRefresh">刷新</button>
+      </div>
+      <div class="fc-wrap">
+        <div id="fcBox"><div class="empty">正在加载…</div></div>
+        <div class="fc-progress" id="fcProgress"></div>
+        <div class="fc-acts" id="fcActs"></div>
+      </div>
+    </div>
+
+    <!-- 成就徽章 -->
+    <div class="glass panel" style="margin-top:16px;padding:16px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <b style="font-size:15px">成就徽章</b>
+        <span class="hintline" style="font-size:12px;color:var(--ink-faint)">
+          灰的是还没拿到的
+        </span>
+        <div style="flex:1"></div>
+        <span id="bdCount" style="font-size:12.5px;color:var(--ink-faint)"></span>
+      </div>
+      <div id="bdGrid"><div class="empty">正在加载…</div></div>
     </div>
 
 </section>
@@ -4529,6 +4739,9 @@
     }
     // 切换页面后立刻更新进度条/回顶按钮状态
     try { updateScrollUI(); } catch (e) {}
+
+    // 番茄钟在主页右栏：每次进主页都要恢复状态
+    if (v === 'list') { try { initPomoOnList(); } catch (e) {} }
   }
   function requiresAuth() {
     if (state.me) return true;
@@ -4988,6 +5201,22 @@
     // ---- 1. 代码块 ```lang
     text = text.replace(/```([\w+#.-]*)[ \t]*\n([\s\S]*?)```/g, (_, lang, code) => {
       const l = (lang || '').trim();
+
+      // mermaid 图：不能走代码高亮那条路。
+      // 输出 <div class="mermaid">原始文本</div>，
+      // 由 mermaid.run() 替换成 SVG。
+      //
+      // 注意这里**不能**用 escHtml —— mermaid 要的是原始图源码，
+      // 转义后它会把 &gt; 当成普通字符报语法错误。
+      // 安全性由 mermaid 自己的 securityLevel='strict' 保证（见 setupMermaid）。
+      if (l === 'mermaid') {
+        return stash(
+          '<div class="md-mermaid" data-pending="1" data-src="' +
+            escHtml(code.replace(/\n$/, '')) + '">' +
+            escHtml(code.replace(/\n$/, '')) +
+          '</div>');
+      }
+
       const body = highlight(code.replace(/\n$/, ''), l);
       return stash(
         '<div class="md-code">' +
@@ -5198,6 +5427,9 @@
 
   function bindMarkdown(root) {
     if (!root) return;
+
+    // 图要渲染（异步，不阻塞 Markdown 主流程）
+    try { renderMermaid(root); } catch (e) {}
 
     // ---- 可运行的代码块：加「运行」按钮
     Array.from(root.querySelectorAll('.md-code')).forEach(box => {
@@ -6773,6 +7005,42 @@
     });
   }
 
+  // 主页右栏的「本周专注」迷你柱状。
+  //
+  // 数据来自 /api/focus/stats 的 days（如果后端给了）。
+  // 没给就画 7 根空柱 —— 空着比不显示好，用户知道这里会有东西。
+  function renderPomoWeekMini(r) {
+    const box = $('pomoWeekMini');
+    if (!box) return;
+    // 后端 /api/focus/stats 返回的是 week: [{date, minutes, ...}, ...]
+    // （不是 days —— 字段名对不上就是这里画的，别想当然）
+    const wk = (r && Array.isArray(r.week)) ? r.week : [];
+    let vals = [];
+    if (wk.length) {
+      vals = wk.slice(-7).map(d => Number((d && (d.minutes != null ? d.minutes : d.m)) || 0));
+    }
+    while (vals.length < 7) vals.push(0);
+    const max = Math.max(1, ...vals);
+    const todayIdx = 6;   // 最后一个是今天
+    box.innerHTML = vals.map((v, i) => {
+      const h = Math.max(2, Math.round((v / max) * 100));
+      return '<i class="' + (i === todayIdx ? 'today' : '') +
+             '" style="height:' + h + '%" title="' + v + ' 分钟"></i>';
+    }).join('');
+  }
+
+  // 每次进主页都要跑：恢复运行中的计时器 + 刷新本周柱
+  async function initPomoOnList() {
+    if (!$('pomoBox')) return;
+    // 恢复运行中的状态（用户可能刚切回来）
+    try { pomoRenderRunning(); } catch (e) {}
+    if (!state.me) return;
+    try {
+      const r = await api('/api/focus/stats');
+      if (r && r.ok) renderPomoWeekMini(r);
+    } catch (e) {}
+  }
+
   // 拉专注统计，更新个人中心
   async function loadFocusStats() {
     if (!state.me) return;
@@ -6938,6 +7206,9 @@
     // 专注统计 + 收藏列表（各自独立请求，互不影响）
     loadFocusStats();
     loadMyBookmarks(1);
+    // 错题本 + 徽章
+    refreshFlashUI();
+    refreshBadgeUI();
   }
 
   // 头像：选图 → 压缩 → 存 data URL
@@ -7255,6 +7526,8 @@
         '</span>' + timeAgo(p.createdAt) + '</div></div></article>';
     }).join('');
     decorateGlass($('postList'));
+    // 搜索时把匹配词标出来（必须在 onclick 之前，替换文本节点不影响事件）
+    try { applySearchHighlight(); } catch (e) {}
     $('postList').querySelectorAll('.post-card').forEach(el => {
       el.onclick = () => openPost(el.dataset.id);
     });
@@ -9215,6 +9488,9 @@
     });
 
     // ---- 信箱 / 签到 / 任务
+    // 错题本刷新
+    on('btnFcRefresh', () => { refreshFlashUI(); toast('已刷新'); });
+
     on('btnBell', openInbox);
     on('btnInboxBack', () => { loadStats(); loadList(); show('list'); });
     on('btnInboxReadAll', async () => {
@@ -9296,7 +9572,430 @@
   }
 
   // ---------------------------------------------------------------- boot
+  // ---------------------------------------------------------------- 搜索高亮
+  //
+  // 把帖子卡片里匹配到的关键词包成 <mark class="hit">。
+  //
+  // 为什么不用正则直接替换 innerHTML：
+  //   那样会把 HTML 标签内部也替换掉（比如 <a href="点积">），
+  //   直接把标签打坏。所以走 TreeWalker 只处理文本节点。
+  function highlightQuery(root, q) {
+    if (!root || !q || !q.trim()) return 0;
+    const terms = q.trim().split(/\s+/).filter(Boolean);
+    if (!terms.length) return 0;
+
+    // 长短排序：先匹配长的，避免「点积」先被「积」切碎
+    terms.sort((a, b) => b.length - a.length);
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        const p = node.parentNode;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        // 不碰已经标过的、脚本、样式、输入框
+        const tag = (p.nodeName || '').toUpperCase();
+        if (tag === 'MARK' || tag === 'SCRIPT' || tag === 'STYLE' ||
+            tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'CODE' || tag === 'PRE') {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+
+    const targets = [];
+    let n;
+    while ((n = walker.nextNode())) targets.push(n);
+
+    let count = 0;
+    for (const node of targets) {
+      const text = node.nodeValue;
+      let out = '';
+      let i = 0;
+      while (i < text.length) {
+        let hit = null;
+        for (const t of terms) {
+          if (text.substr(i, t.length).toLowerCase() === t.toLowerCase()) { hit = t; break; }
+        }
+        if (hit) {
+          out += '<mark class="hit">' + escHtml(text.substr(i, hit.length)) + '</mark>';
+          i += hit.length;
+          count++;
+        } else {
+          out += escHtml(text[i]);
+          i++;
+        }
+      }
+      if (count > 0 && out !== escHtml(text)) {
+        const span = document.createElement('span');
+        span.innerHTML = out;
+        node.parentNode.replaceChild(span, node);
+      }
+    }
+    return count;
+  }
+
+  // 列表渲染完之后调用
+  function applySearchHighlight() {
+    const q = (state.filters && state.filters.q) || '';
+    const list = $('postList');
+    if (!list || !q) return;
+    highlightQuery(list, q);
+  }
+
+  // ---------------------------------------------------------------- 错题本
+  //
+  // 卡片翻转 + 打分。打分映射到 SM-2 的 quality：
+  //   「想起来」 -> 4（正常间隔增长）
+  //   「忘了」   -> 2（重置，明天再来）
+  // 不暴露 0-5 那套，太技术；两档对普通用户够了。
+
+  const flash = { cards: [], idx: 0, loading: false };
+
+  async function loadFlashcards(dueOnly) {
+    flash.loading = true;
+    try {
+      const r = await api('/api/flashcard/list' + (dueOnly ? '?due=1' : ''));
+      flash.cards = (r && r.cards) || [];
+      flash.stats = (r && r.stats) || { due: 0, total: 0, mastered: 0 };
+      flash.idx = 0;
+      return flash.cards;
+    } catch (e) {
+      toast('加载错题本失败', true);
+      return [];
+    } finally {
+      flash.loading = false;
+    }
+  }
+
+  function renderFlashcard() {
+    const box = $('fcBox');
+    if (!box) return;
+    const c = flash.cards[flash.idx];
+    if (!c) {
+      box.innerHTML = '<div class="empty">' +
+        (flash.stats && flash.stats.due === 0 && flash.cards.length === 0
+          ? '今天的复习都完成了 🎉<br><span style="font-size:12.5px;color:var(--ink-faint)">去做题时把错题加进来，之后会在这里出现</span>'
+          : '没有要复习的卡片') +
+        '</div>';
+      const acts = $('fcActs');
+      if (acts) acts.innerHTML = '';
+      const pg = $('fcProgress');
+      if (pg) pg.textContent = '';
+      return;
+    }
+
+    box.innerHTML =
+      '<div class="fc-card" id="fcCard">' +
+        '<div class="fc-inner">' +
+          '<div class="fc-face fc-front">' +
+            '<div class="fc-q">' + escHtml(c.question) + '</div>' +
+            '<div class="fc-hint">点一下看答案</div>' +
+          '</div>' +
+          '<div class="fc-face fc-back">' +
+            '<div class="fc-a">' + escHtml(c.answer) + '</div>' +
+            '<div class="fc-hint">点一下就翻回去</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    const card = $('fcCard');
+    if (card) card.onclick = () => card.classList.toggle('flipped');
+
+    const acts = $('fcActs');
+    if (acts) {
+      acts.innerHTML =
+        '<button class="btn" id="fcForgot">忘了，再来</button>' +
+        '<button class="btn primary" id="fcRecall">想起来了</button>';
+      $('fcForgot').onclick = () => reviewFlashcard(2);
+      $('fcRecall').onclick = () => reviewFlashcard(4);
+    }
+
+    const pg = $('fcProgress');
+    if (pg) {
+      pg.textContent = (flash.idx + 1) + ' / ' + flash.cards.length +
+        '　间隔 ' + (c.interval || 0) + ' 天　难度 ' +
+        Number(c.ease_factor || 2.5).toFixed(2);
+    }
+  }
+
+  async function reviewFlashcard(quality) {
+    const c = flash.cards[flash.idx];
+    if (!c) return;
+    try {
+      const r = await api('/api/flashcard/review', { method: 'POST', body: { id: c.id, quality } });
+      if (r && r.ok !== false) {
+        const next = r.interval;
+        toast(quality >= 3 ? ('想起来了，' + next + ' 天后再见') : '明天再复习一次');
+      }
+    } catch (e) {
+      toast('提交失败', true);
+    }
+    // 不论成败都前进，避免卡住
+    flash.idx++;
+    if (flash.idx >= flash.cards.length) {
+      onFlashDone();
+    } else {
+      renderFlashcard();
+    }
+  }
+
+  function onFlashDone() {
+    flash.cards = [];
+    flash.idx = 0;
+    renderFlashcard();
+    const box = $('fcBox');
+    if (box) {
+      box.innerHTML = '<div class="empty">这一轮复习完了 🎉<br>' +
+        '<span style="font-size:12.5px;color:var(--ink-faint)">' +
+        '下次按间隔自动安排，记得回来</span></div>';
+    }
+    const acts = $('fcActs');
+    if (acts) acts.innerHTML = '';
+    const pg = $('fcProgress');
+    if (pg) pg.textContent = '';
+  }
+
+  // 从测验结果 / 任意地方「加入错题本」
+  async function addToFlashcards(question, answer, postId) {
+    if (!question || !answer) { toast('题目和答案都要有', true); return false; }
+    try {
+      const r = await api('/api/flashcard/add', {
+        method: 'POST',
+        body: { question: question, answer: answer, postId: postId || '' }
+      });
+      if (r && r.ok !== false) {
+        toast(r.card && r.card.duplicate ? '这道题已经在错题本里了' : '已加入错题本');
+        if (r.newBadges && r.newBadges.length) celebrateBadges(r.newBadges);
+        return true;
+      }
+      toast((r && r.error) || '加入失败', true);
+    } catch (e) {
+      toast('加入失败', true);
+    }
+    return false;
+  }
+
+  // 个人中心的两个面板
+  async function refreshFlashUI() {
+    if (!$('fcBox')) return;
+    await loadFlashcards(true);
+    const st = flash.stats || { due: 0, total: 0, mastered: 0 };
+    const el = $('fcStats');
+    if (el) {
+      el.textContent = '待复习 ' + st.due + ' / 共 ' + st.total +
+        '　已掌握 ' + st.mastered;
+    }
+    renderFlashcard();
+  }
+
+  async function refreshBadgeUI() {
+    if (!$('bdGrid')) return;
+    await renderBadges('', 'bdGrid');
+    try {
+      const r = await api('/api/user/badges');
+      const el = $('bdCount');
+      if (el) el.textContent = '已获得 ' + (r.earned || 0) + ' / ' + (r.total || 0);
+    } catch (e) {}
+  }
+
+  // ---------------------------------------------------------------- 徽章
+  let badgeMap = null;
+
+  function badgeDef(id) {
+    if (!badgeMap) {
+      badgeMap = {
+        first_post: { icon: '✍️', name: '初次落笔' },
+        posts_10: { icon: '📚', name: '笔耕不辍' },
+        posts_50: { icon: '📖', name: '著作等身' },
+        replies_20: { icon: '💬', name: '热心肠' },
+        checkin_7: { icon: '🔥', name: '七日不断' },
+        checkin_30: { icon: '🏅', name: '月度全勤' },
+        accepted_1: { icon: '✅', name: '第一个采纳' },
+        accepted_10: { icon: '🎯', name: '问题终结者' },
+        focus_10: { icon: '🍅', name: '专注新手' },
+        focus_50: { icon: '⏱️', name: '心流状态' },
+        flash_20: { icon: '🧠', name: '记忆术士' },
+        solved_5: { icon: '💡', name: '解惑达人' },
+      };
+    }
+    return badgeMap[id] || { icon: '🏅', name: id };
+  }
+
+  function celebrateBadges(ids) {
+    if (!ids || !ids.length) return;
+    const names = ids.map(id => badgeDef(id).icon + ' ' + badgeDef(id).name).join('、');
+    toast('🏅 获得徽章：' + names, false, 5000);
+  }
+
+  async function renderBadges(uid, mountId) {
+    const el = document.getElementById(mountId);
+    if (!el) return;
+    try {
+      const r = await api('/api/user/badges' + (uid ? ('?uid=' + encodeURIComponent(uid)) : ''));
+      const items = (r && r.items) || [];
+      if (!items.length) { el.innerHTML = '<div class="empty">还没有徽章</div>'; return; }
+      el.innerHTML = '<div class="badge-grid">' + items.map(b =>
+        '<div class="badge-item ' + (b.earned ? 'earned' : 'locked') + '" title="' +
+          escHtml(b.desc) + '">' +
+          '<div class="ico">' + b.icon + '</div>' +
+          '<div class="nm">' + escHtml(b.name) + '</div>' +
+          '<div class="ds">' + escHtml(b.desc) + '</div>' +
+        '</div>').join('') + '</div>';
+    } catch (e) {
+      el.innerHTML = '<div class="empty">徽章加载失败</div>';
+    }
+  }
+
+  // ---------------------------------------------------------------- Mermaid
+  //
+  // 流程图 / 时序图。图源码来自用户发帖，所以：
+  //   securityLevel='strict'  —— mermaid 自己的沙盒模式，
+  //   拒绝带 HTML 标签或 javascript: 链接的图定义。
+  //   不开的话，用户可以在图里塞 <script>。
+  //
+  // 渲染是**幂等**的：已经渲染过的（有 data-processed 或已经没有 data-pending）
+  // 直接跳过，否则同一块会被渲染两次、报错或叠两个 SVG。
+
+  let mermaidInited = false;
+
+  function setupMermaid() {
+    if (mermaidInited || !window.mermaid) return false;
+    try {
+      window.mermaid.initialize({
+        startOnLoad: false,          // 自己控制时机，不然会和我们的渲染打架
+        securityLevel: 'strict',     // 沙盒：拒绝 HTML 标签和 javascript 链接
+        theme: document.body.classList.contains('ui-dark') ? 'dark' : 'neutral',
+        fontFamily: 'inherit',
+        flowchart: { useMaxWidth: true, htmlLabels: false },
+        sequence: { useMaxWidth: true },
+      });
+      mermaidInited = true;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 把 root 里所有未渲染的 .md-mermaid 变成 SVG
+  async function renderMermaid(root) {
+    if (!root) return;
+    const nodes = Array.from(root.querySelectorAll('.md-mermaid[data-pending]'));
+    if (!nodes.length) return;
+
+    if (!setupMermaid()) {
+      // mermaid 还没加载完。保持 data-pending，等 mermaidready 事件再补。
+      return;
+    }
+
+    for (const box of nodes) {
+      const src = box.getAttribute('data-src') || box.textContent || '';
+      if (!src.trim()) { box.remove(); continue; }
+      // 先摘掉 pending 标记，避免重入时被重复处理
+      box.removeAttribute('data-pending');
+      try {
+        const id = 'mmd-' + Math.random().toString(36).slice(2, 10);
+        const { svg } = await window.mermaid.render(id, src);
+        box.innerHTML = svg;
+        box.dataset.done = '1';
+      } catch (e) {
+        // 语法错了要把原因说出来，别留空白
+        const msg = (e && (e.str || e.message)) || String(e);
+        box.classList.add('err');
+        box.innerHTML = '<b>流程图语法有误</b>' + escHtml(msg.split('\n')[0].slice(0, 200));
+        box.dataset.done = '1';
+      }
+    }
+  }
+
+  // mermaid 脚本加载完之后，补渲染页面上已有的图
+  window.addEventListener('mermaidready', () => {
+    renderMermaid(document);
+  });
+
+  // ---------------------------------------------------------------- PWA
+  //
+  // 注册 Service Worker。
+  //
+  // 只在 https 或 localhost 下有效 —— 浏览器规定 SW 需要安全上下文。
+  // 所以局域网用 http://192.168.x.x 访问时注册会静默失败，
+  // 这是正常现象，不影响论坛本身的使用。
+  //
+  // 更新策略：
+  //   发现新版本时不自动跳转（用户可能正在写帖子），
+  //   而是给一个 toast 提示「有新版本，刷新生效」。
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    // http 且不是 localhost -> 跳过，避免控制台报错
+    if (location.protocol !== 'https:' &&
+        location.hostname !== 'localhost' &&
+        location.hostname !== '127.0.0.1') {
+      return;
+    }
+    navigator.serviceWorker.register('/service-worker.js', { scope: '/' })
+      .then(reg => {
+        // 已经有新版本在等待 -> 提示用户
+        if (reg.waiting) notifyUpdate(reg);
+        reg.addEventListener('updatefound', () => {
+          const sw = reg.installing;
+          if (!sw) return;
+          sw.addEventListener('statechange', () => {
+            if (sw.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyUpdate(reg);
+            }
+          });
+        });
+      })
+      .catch(() => { /* 注册失败不影响使用，静默 */ });
+
+    // 新 SW 接管后刷新一次，让页面跑在新版本上
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshing) return;
+      refreshing = true;
+      location.reload();
+    });
+  }
+
+  function notifyUpdate(reg) {
+    // 只在用户没在写东西的时候提醒，别打断
+    if (document.querySelector('#cmpBody') &&
+        document.querySelector('#view-compose.active') &&
+        (document.querySelector('#cmpBody').value || '').trim()) {
+      return;
+    }
+    toast('有新版本，刷新后生效', false, 6000);
+    // 5 秒后自动让新的接管
+    setTimeout(() => {
+      if (reg && reg.waiting) reg.waiting.postMessage('skipWaiting');
+    }, 5000);
+  }
+
   async function boot() {
+    // PWA：注册 Service Worker（静默失败，不影响主流程）
+    try { registerSW(); } catch (e) {}
+
+    // 从 URL 读初始筛选（?q=xxx&category=yyy&tag=zzz）
+    //
+    // 为什么要有这个：搜索结果是可以分享的链接。
+    // 之前只读 state.filters 的默认值，别人打开 ?q=点积 会看到全部帖子，
+    // 搜索高亮也就永远不生效。
+    try {
+      const sp = new URLSearchParams(location.search);
+      const q0 = (sp.get('q') || '').trim();
+      if (q0) {
+        state.filters.q = q0;
+        state.filters.page = 1;
+        const si = $('searchInput');
+        if (si) si.value = q0;
+      }
+      const c0 = (sp.get('category') || '').trim();
+      if (c0) state.filters.category = c0;
+      const t0 = (sp.get('tag') || '').trim();
+      if (t0) state.filters.tag = t0;
+      const s0 = (sp.get('sort') || '').trim();
+      if (s0 && ['active', 'new', 'hot'].indexOf(s0) >= 0) state.filters.sort = s0;
+    } catch (e) {}
+
     // 低端设备自动降级：
     //   - 内存 <= 4GB
     //   - 或 CPU 核数 <= 4

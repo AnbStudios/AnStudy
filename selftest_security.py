@@ -118,7 +118,14 @@ m = _re.search(r"STATIC_ALLOWED_EXT = \{(.*?)\}", SERVE, _re.S)
 wl = m.group(1) if m else ""
 check("能找到白名单定义", bool(m), wl[:120])
 check("白名单不含 .py", '".py"' not in wl, wl[:200])
-check("白名单不含 .json", '".json"' not in wl, wl[:200])
+# .json 本身在白名单里（PWA 的 manifest.json 要用），
+# 但必须有一道「精确路径」的二次校验，否则 ai_config.json
+# / admins.json 这些带密钥的文件就能被直接下载。
+check("放行 .json 但有二次校验", 'allow_json' in SERVE,
+      "只放行 manifest.json，见 _serve_static 的 allow_json")
+check("二次校验只放 manifest.json",
+      "allow_json = {\"manifest.json\"}" in SERVE.replace("'", '"'),
+      "白名单里不该出现别的 json")
 check("白名单不含 .db", '".db"' not in wl, wl[:200])
 check("白名单含 .html", '".html"' in wl, wl[:200])
 check("白名单含 .css/.js", '".css"' in wl and '".js"' in wl, wl[:200])

@@ -666,7 +666,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # 注意：upload 里的图片/视频也走这条路径，媒体扩展必须在里面，
     # 否则 /uploads/xxx.mp4 会 404。
     STATIC_ALLOWED_EXT = {
-        ".html", ".css", ".js", ".svg", ".txt", ".woff2",
+        ".html", ".css", ".js", ".json", ".svg", ".txt", ".woff2",
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".avif",
         ".mp4", ".webm", ".ogv", ".mov", ".m4v",
         ".mp3", ".m4a", ".wav", ".ogg",
@@ -730,8 +730,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not (real == root or real.startswith(root + os.sep)):
             return self._err("forbidden", 403)
         # 不能是源码/配置/数据文件（双保险）
+        #
+        # 唯一的例外是 manifest.json —— PWA 必须能取到它，
+        # 否则「添加到主屏幕」直接用不了。
+        # 用「精确路径白名单」而不是「放开所有 .json」：
+        # ai_config.json / admins.json / admin_key.json 里有密钥，
+        # 绝不能因为一个 PWA 功能把它们暴露出去。
+        allow_json = {"manifest.json"}
+        _rel_norm = rel.replace("\\", "/").lstrip("/")
         if os.path.splitext(real)[1].lower() in (".py", ".pyc", ".json", ".db"):
-            return self._err("forbidden", 403)
+            if _rel_norm not in allow_json:
+                return self._err("forbidden", 403)
         if not os.path.isfile(real):
             return None
         try:
@@ -787,6 +796,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: GET
     def _api_get(self, path, q):
+        if path == "/api/flashcard/list":
+            # 错题本列表。?due=1 只返回到期的
+            u = self._need_user()
+            if not u:
+                return None
+            qp = self._query()
+            due = (qp.get("due") or "") in ("1", "true", "yes")
+            try:
+                limit = int(qp.get("limit") or 100)
+            except (TypeError, ValueError):
+                limit = 100
+            cards = db_mod.flash_list(u["id"], due_only=due,
+                                      limit=max(1, min(limit, 500)))
+            return self._ok(cards=cards, stats=db_mod.flash_stats(u["id"]))
+
+        if path == "/api/user/badges":
+            # 某人的徽章：?uid=xxx 看别人的，不传看自己的
+            qp = self._query()
+            want = (qp.get("uid") or "").strip()
+            if want:
+                items = db_mod.badge_progress(want)
+            else:
+                u = self._need_user()
+                if not u:
+                    return None
+                items = db_mod.badge_progress(u["id"])
+            earned = [x for x in items if x["earned"]]
+            return self._ok(items=items, earned=len(earned), total=len(items))
+
         if path == "/api/focus/stats":
             # 专注统计：今天 + 本周（最近 7 天）+ 正在进行的番茄
             u = self._need_user()
@@ -1286,6 +1324,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._err(res, code)
             print("   [接纳] %s 采纳了 %s/%s" % (u.get("name"), pid, rid),
                   flush=True)
+            # 回答者的「被采纳」徽章 + 楼主的「已解决」徽章都要查
+            try:
+                _ans = db_mod._connect().execute(
+                    "SELECT uid FROM replies WHERE id=?", (rid,)).fetchone()
+                if _ans:
+                    db_mod.check_badges(_ans["uid"])
+                db_mod.check_badges(u["id"])
+            except Exception:
+                pass
             return self._ok(**res)
 
         if path == "/api/post/unaccept":
@@ -1300,6 +1347,44 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not ok:
                 code = 403 if "只有楼主" in str(res) else 404
                 return self._err(res, code)
+            return self._ok(**res)
+
+        if path == "/api/flashcard/add":
+            # 录一张错题卡
+            u = self._need_user()
+            if not u:
+                return None
+            ok, res = db_mod.flash_add(u["id"],
+                                       body.get("question", ""),
+                                       body.get("answer", ""),
+                                       (body.get("postId") or "").strip())
+            if not ok:
+                return self._err(res)
+            # 收录卡片可能触发「记忆术士」徽章
+            new_b = db_mod.check_badges(u["id"])
+            return self._ok(card=res, newBadges=new_b)
+
+        if path == "/api/flashcard/review":
+            # 复习一张卡，按 SM-2 更新
+            u = self._need_user()
+            if not u:
+                return None
+            cid = (body.get("id") or "").strip()
+            if not cid:
+                return self._err("缺 id")
+            ok, res = db_mod.flash_review(u["id"], cid, body.get("quality", 4))
+            if not ok:
+                return self._err(res, 404 if "不存在" in str(res) else 400)
+            return self._ok(**res)
+
+        if path == "/api/flashcard/delete":
+            u = self._need_user()
+            if not u:
+                return None
+            cid = (body.get("id") or "").strip()
+            ok, res = db_mod.flash_delete(u["id"], cid)
+            if not ok:
+                return self._err(res, 400)
             return self._ok(**res)
 
         if path == "/api/focus/start":
@@ -1329,6 +1414,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             ok, res = db_mod.focus_finish(u["id"], sid, _today_local())
             if not ok:
                 return self._err(res, 404 if "不存在" in str(res) else 400)
+            # 番茄数达标可能触发徽章
+            try:
+                res["newBadges"] = db_mod.check_badges(u["id"])
+            except Exception:
+                res["newBadges"] = []
             return self._ok(**res)
 
         if path == "/api/focus/cancel":
@@ -1357,6 +1447,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             merged.update(st)
             merged["balance"] = db_mod.balance(u["id"])
             merged["gained"] = int(res.get("points") or 0)
+            # 连签达标可能触发「七日不断 / 月度全勤」徽章
+            try:
+                merged["newBadges"] = db_mod.check_badges(u["id"])
+            except Exception:
+                merged["newBadges"] = []
             return self._ok(**merged)
 
         if path == "/api/points/glow":
@@ -2292,6 +2387,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if err:
                 return self._err(err)
             # 词表已过，再过一道 AI 语义审核（拦闲聊和绕过的游戏话题）
+            # 发帖成功后可能满足徽章条件
+            _new_badges = db_mod.check_badges(u["id"])
             g = guard.review(p.get("title", ""), p.get("body", ""), "帖子",
                              api_key=cfg_key_override(body),
                              has_media=bool(p.get("images") or p.get("videos")

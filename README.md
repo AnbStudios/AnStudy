@@ -56,6 +56,11 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Attachments | Up to 6 files, 25 MB each. Text files are extracted and fed to the AI tools |
 | Markdown | Headings, bold, lists, tables, quotes, links — hand-written renderer, XSS-safe by escaping first |
 | LaTeX | Inline `$…$` and block `$$…$$` via locally vendored KaTeX |
+| Installable (PWA) | Add to home screen, standalone window, offline fallback page |
+| Diagrams | Write a ```mermaid block, rendered to an SVG flowchart / sequence diagram |
+| Flashcard SRS | Sent wrong answers from AI quizzes to a deck, scheduled by SM-2 |
+| Achievements | 12 badges (posts / streak / accepted / focus / flashcards) |
+| Full-text search | SQLite FTS5 with CJK bigram tokenising, hits highlighted |
 | Syntax highlighting | Bundled highlight.js 11 (36 languages, offline), dark theme with VS Code Dark+ colors, copy / run on every block |
 | Code sandbox | `html` / `js` blocks get a **Run** button that renders in an isolated iframe |
 

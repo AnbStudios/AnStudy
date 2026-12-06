@@ -18,6 +18,7 @@ json 方案每次写都要整份重新序列化 + 落盘。帖子到几千条时
 """
 import json
 import os
+import re
 import sqlite3
 import threading
 import secrets
@@ -165,6 +166,40 @@ CREATE TABLE IF NOT EXISTS checkins (
     createdAt INTEGER NOT NULL,
     PRIMARY KEY (uid, day)
 );
+
+-- 用户徽章
+-- UNIQUE(uid, badgeId) 保证同一枚徽章不会重复发放。
+CREATE TABLE IF NOT EXISTS badges (
+    uid       TEXT NOT NULL,
+    badgeId   TEXT NOT NULL,
+    earnedAt  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (uid, badgeId)
+);
+
+-- 错题本 / SRS 闪卡
+--
+-- 一张卡 = 一个知识点（问 + 答）。
+-- next_review_at 是「下次该复习的时间戳」，到期后出现在「今日复习」里。
+-- interval 是当前间隔（天），ease_factor 是 SM-2 的难度系数。
+-- reps/lapses 只用于统计和调试，算法本身不依赖它们。
+CREATE TABLE IF NOT EXISTS flashcards (
+    id            TEXT PRIMARY KEY,
+    uid           TEXT NOT NULL,
+    question      TEXT NOT NULL,
+    answer        TEXT NOT NULL,
+    sourcePostId  TEXT NOT NULL DEFAULT '',   -- 来自哪篇帖子（可空）
+    next_review_at INTEGER NOT NULL DEFAULT 0,
+    interval      INTEGER NOT NULL DEFAULT 0,  -- 天
+    ease_factor   REAL NOT NULL DEFAULT 2.5,
+    reps          INTEGER NOT NULL DEFAULT 0,
+    lapses        INTEGER NOT NULL DEFAULT 0,
+    createdAt     INTEGER NOT NULL DEFAULT 0,
+    lastReviewedAt INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_flash_due
+    ON flashcards(uid, next_review_at);
+CREATE INDEX IF NOT EXISTS idx_flash_src
+    ON flashcards(uid, sourcePostId);
 
 -- 番茄钟专注记录
 --
@@ -379,6 +414,171 @@ def _field_value(p, f):
     return v
 
 
+# ---------------------------------------------------------------- 全文检索（FTS5）
+#
+# 中文必须预分词，原因见文件顶部的说明。
+# 这里只用 Python 实现，因为触发器调不到 Python 函数。
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+_TOKEN_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]+|[A-Za-z0-9_]+")
+
+
+def fts_tokenize(text):
+    """
+    把文本切成 FTS 能用的 token 串（空格分隔）。
+
+    - 中文段按 bigram 切，并额外保留末字
+      （不保留的话「点积」里的「积」单独搜不到）
+    - 英文/数字原样保留，unicode61 会处理大小写
+    - 标点丢弃
+    """
+    if not text:
+        return ""
+    out = []
+    for seg in _TOKEN_RE.findall(str(text)):
+        if _CJK_RE.match(seg[0]):
+            if len(seg) == 1:
+                out.append(seg)
+            else:
+                out.extend(seg[i:i + 2] for i in range(len(seg) - 1))
+                out.append(seg[-1])
+        else:
+            out.append(seg)
+    return " ".join(out)
+
+
+def _fts_query_tokens(q):
+    """
+    查询用的 token：**只切 bigram，不加末字**。
+
+    为什么和索引侧不一样：
+      索引侧加末字是为了让「单字」能被命中。
+      查询侧再加末字就变成 "'点积' AND '积'" —— '积' 是冗馀条件，
+      只会让结果变少，而且让它和「搜单字」两种情况混在一起。
+    """
+    if not q:
+        return []
+    out = []
+    for seg in _TOKEN_RE.findall(str(q)):
+        if _CJK_RE.match(seg[0]):
+            if len(seg) == 1:
+                out.append(seg)
+            else:
+                out.extend(seg[i:i + 2] for i in range(len(seg) - 1))
+        else:
+            out.append(seg)
+    return out
+
+
+def fts_expr(q):
+    """
+    把用户输入转成 MATCH 表达式。
+
+      '点积'      -> '"点积"'
+      '向量 点积'  -> '"向量" AND "点积"'    多个词都要命中
+      '积'        -> '"积"'                 单字直接搜
+
+    返回空串 = 没有有效 token，调用方应退回原来的 LIKE。
+    """
+    toks = _fts_query_tokens(q)
+    seen, uniq = set(), []
+    for t in toks:
+        if t not in seen:
+            seen.add(t)
+            uniq.append(t)
+    if not uniq:
+        return ""
+    # 双引号包住，避免用户输入的符号被当成 FTS 语法
+    return " AND ".join('"%s"' % t.replace('"', "") for t in uniq)
+
+
+def _fts_ready(conn):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='posts_fts'"
+    ).fetchone() is not None
+
+
+def ensure_fts():
+    """
+    建 FTS 表并回填现有帖子。幂等：已经有就什么都不做。
+
+    为什么用普通 FTS 表而不是 external content：
+      external content 模式下，更新一条就要提供旧值，
+      而旧值也得是「预分词后的」形式 —— 做不到（旧文本在 posts 里是原文）。
+      所以这里存一份分词后的文本，简单可靠。
+      空间代价：索引本身也就比正文大一点，帖子量级下可以接受。
+    """
+    conn = _connect()
+    if _fts_ready(conn):
+        return False
+    with _write_lock:
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE posts_fts USING fts5(
+                postId UNINDEXED,
+                title_t, body_t, tags_t, name_t
+            )
+            """
+        )
+        rows = conn.execute(
+            "SELECT id, title, body, tags, name FROM posts").fetchall()
+        for r in rows:
+            _fts_put(conn, r["id"], r["title"], r["body"], r["tags"], r["name"])
+        conn.commit()
+    print("   [db] posts_fts 建好，回填 %d 条" % len(rows), flush=True)
+    return True
+
+
+def _fts_put(conn, pid, title, body, tags, name):
+    """写入一条索引（先删旧的，保证不重复）"""
+    if not _fts_ready(conn):
+        return
+    conn.execute("DELETE FROM posts_fts WHERE postId=?", (pid,))
+    conn.execute(
+        "INSERT INTO posts_fts (postId, title_t, body_t, tags_t, name_t) "
+        "VALUES (?,?,?,?,?)",
+        (pid,
+         fts_tokenize(title),
+         fts_tokenize(body),
+         fts_tokenize(tags),
+         fts_tokenize(name)))
+
+
+def _fts_del(conn, pid):
+    if not _fts_ready(conn):
+        return
+    conn.execute("DELETE FROM posts_fts WHERE postId=?", (pid,))
+
+
+def fts_search(q, limit=50):
+    """
+    FTS 检索，返回 (ok, postId 列表 或 错误)。
+
+    ok=False 时调用方退回 LIKE —— 索引没建好、查询语法炸了，都算。
+    """
+    expr = fts_expr(q)
+    if not expr:
+        return False, "空查询"
+    conn = _connect()
+    if not _fts_ready(conn):
+        return False, "索引未建"
+    try:
+        rows = conn.execute(
+            "SELECT postId FROM posts_fts WHERE posts_fts MATCH ? "
+            "ORDER BY rank LIMIT ?", (expr, int(limit))).fetchall()
+        return True, [r["postId"] for r in rows]
+    except sqlite3.Error as e:
+        return False, "查询失败：%s" % e
+
+
+def fts_rebuild():
+    """重建整个索引（改分词规则后用）"""
+    conn = _connect()
+    with _write_lock:
+        conn.execute("DROP TABLE IF EXISTS posts_fts")
+    return ensure_fts()
+
+
 def insert_post(p):
     init()
     with _write_lock:
@@ -387,6 +587,13 @@ def insert_post(p):
             "INSERT INTO posts (%s) VALUES (%s)" % (
                 ",".join(POST_FIELDS), ",".join("?" * len(POST_FIELDS))),
             tuple(_field_value(p, f) for f in POST_FIELDS))
+    # 同步 FTS 索引。
+    # 不用触发器是因为触发器只能写 SQL，调不到 fts_tokenize。
+    with _write_lock:
+        _c = _connect()
+        _fts_put(_c, p["id"], p.get("title", ""), p.get("body", ""),
+                 p.get("tags", ""), p.get("name", ""))
+        _c.commit()
 
 
 def get_post(pid):
@@ -413,6 +620,15 @@ def update_post_row(pid, fields):
         _connect().execute(
             "UPDATE posts SET %s WHERE id=?" % ",".join("%s=?" % c for c in cols),
             tuple(vals))
+    # 改了正文/标题/标签就要重建这条索引
+    with _write_lock:
+        _c = _connect()
+        row = _c.execute(
+            "SELECT title, body, tags, name FROM posts WHERE id=?", (pid,)
+        ).fetchone()
+        if row:
+            _fts_put(_c, pid, row["title"], row["body"], row["tags"], row["name"])
+            _c.commit()
 
 
 def delete_post_row(pid):
@@ -437,15 +653,35 @@ def list_posts(q="", category="", tag="", author="", page=1, size=20, sort="acti
         # tags 存成 JSON 数组，用 LIKE 粗筛后在 Python 里精筛
         where.append("lower(tags) LIKE ?")
         args.append('%"' + tag.lower() + '"%')
+    # ---- 搜索：优先 FTS5，不可用就退回 LIKE
+    #
+    # 退回的条件：没有有效 token（纯标点）、索引没建、MATCH 语法出错。
+    # 退回后行为和以前完全一样，只是慢、没有相关度排序。
+    fts_ids = None
     if q:
-        where.append("lower(%s) LIKE ?" % SEARCH_COLS)
-        args.append("%" + q.lower() + "%")
+        ok_fts, res = fts_search(q, limit=2000)
+        if ok_fts:
+            fts_ids = res
+            if not fts_ids:
+                # FTS 确认没有命中 —— 不用再 LIKE 一遍。
+                # 注意 "0" 是常量条件，不占用占位符，不能往 args 里塞东西。
+                where.append("0")
+        else:
+            where.append("lower(%s) LIKE ?" % SEARCH_COLS)
+            args.append("%" + q.lower() + "%")
+    if fts_ids:
+        where.append("id IN (%s)" % ",".join("?" * len(fts_ids)))
+        args.extend(fts_ids)
 
     w = ("WHERE " + " AND ".join(where)) if where else ""
     if sort == "new":
         order = "ORDER BY createdAt DESC"
     elif sort == "hot":
         order = "ORDER BY pinned DESC, replyCount DESC, createdAt DESC"
+    elif fts_ids is not None:
+        # 搜索时按相关度排。FTS 返回的 fts_ids 已经按 rank 排好，
+        # 排序在 Python 里做（见下面），SQL 只负责取数据。
+        order = "ORDER BY pinned DESC, lastReplyAt DESC"
     else:
         order = "ORDER BY pinned DESC, lastReplyAt DESC"
 
@@ -468,6 +704,15 @@ def list_posts(q="", category="", tag="", author="", page=1, size=20, sort="acti
         "SELECT * FROM posts %s %s LIMIT ? OFFSET ?" % (w, order),
         tuple(args + [size, offset])).fetchall()
     items = [_row_to_post(r) for r in rows]
+
+    # 搜索时按 FTS 的 rank 重排（越相关越靠前）。
+    # 排序在 Python 里做而不是 SQL：FTS 的 rank 是虚拟表内部的，
+    # 拼到 ORDER BY 里要写 CASE，容易出错且不好读。
+    # 用户显式选了 sort=new / hot 时尊重用户的选择，不重排。
+    if fts_ids and sort not in ("new", "hot"):
+        _rank = {pid: i for i, pid in enumerate(fts_ids)}
+        _pin = {x["id"]: bool(x.get("pinned")) for x in items}
+        items.sort(key=lambda x: (not _pin.get(x["id"]), _rank.get(x["id"], 9999)))
 
     # tags 精筛（LIKE 只能粗筛，避免 "ai" 命中 "gain"）
     if tag:
@@ -1106,6 +1351,322 @@ def balance(uid):
     _ensure_balance_table(conn)
     row = conn.execute("SELECT points FROM balances WHERE uid=?", (uid,)).fetchone()
     return int(row["points"]) if row else 0
+
+
+# ---------------------------------------------------------------- 成就徽章
+#
+# 规则写在 Python 里而不是数据表：
+#   每条规则要查不同的表、算不同的聚合，纯数据表达不了。
+#   badge_definitions 作为「目录」存在下面的 BADGE_DEFS 里，
+#   前端也是从这里拿清单（名称、图标、描述）。
+
+BADGE_DEFS = [
+    {"id": "first_post", "icon": "✍️", "name": "初次落笔",
+     "desc": "发布第一个帖子"},
+    {"id": "posts_10", "icon": "📚", "name": "笔耕不辍",
+     "desc": "累计发帖 10 篇"},
+    {"id": "posts_50", "icon": "📖", "name": "著作等身",
+     "desc": "累计发帖 50 篇"},
+    {"id": "replies_20", "icon": "💬", "name": "热心肠",
+     "desc": "累计留言 20 条"},
+    {"id": "checkin_7", "icon": "🔥", "name": "七日不断",
+     "desc": "连续签到 7 天"},
+    {"id": "checkin_30", "icon": "🏅", "name": "月度全勤",
+     "desc": "连续签到 30 天"},
+    {"id": "accepted_1", "icon": "✅", "name": "第一个采纳",
+     "desc": "回答被采纳 1 次"},
+    {"id": "accepted_10", "icon": "🎯", "name": "问题终结者",
+     "desc": "回答被采纳 10 次"},
+    {"id": "focus_10", "icon": "🍅", "name": "专注新手",
+     "desc": "累计完成 10 个番茄"},
+    {"id": "focus_50", "icon": "⏱️", "name": "心流状态",
+     "desc": "累计完成 50 个番茄"},
+    {"id": "flash_20", "icon": "🧠", "name": "记忆术士",
+     "desc": "错题本收录 20 张卡"},
+    {"id": "solved_5", "icon": "💡", "name": "解惑达人",
+     "desc": "提出的 5 个问题被解决"},
+]
+
+_BADGE_MAP = {d["id"]: d for d in BADGE_DEFS}
+
+
+def badge_catalog():
+    """全部徽章定义（给前端渲染）"""
+    return [dict(d) for d in BADGE_DEFS]
+
+
+def badges_of(uid):
+    """某用户持有的徽章 id 集合"""
+    if not uid:
+        return set()
+    conn = _connect()
+    rows = conn.execute("SELECT badgeId FROM badges WHERE uid=?", (uid,)).fetchall()
+    return {r["badgeId"] for r in rows}
+
+
+def badge_progress(uid):
+    """
+    返回每枚徽章的状态：[{...定义, earned: bool, earnedAt: int}]
+
+    前端要显示「未获得」的徽章（灰色），所以不能只返回已获得的。
+    """
+    have = badges_of(uid)
+    conn = _connect()
+    stamps = {}
+    if uid:
+        for r in conn.execute("SELECT badgeId, earnedAt FROM badges WHERE uid=?",
+                              (uid,)).fetchall():
+            stamps[r["badgeId"]] = int(r["earnedAt"] or 0)
+    out = []
+    for d in BADGE_DEFS:
+        item = dict(d)
+        item["earned"] = d["id"] in have
+        item["earnedAt"] = stamps.get(d["id"], 0)
+        out.append(item)
+    return out
+
+
+def _badge_counts(conn, uid):
+    """一次性把需要的统计数字算出来，避免每条规则各查一遍"""
+    one = lambda sql, args=(): conn.execute(sql, args).fetchone()[0]
+    return {
+        "posts": one("SELECT COUNT(*) FROM posts WHERE uid=?", (uid,)),
+        "replies": one("SELECT COUNT(*) FROM replies WHERE uid=?", (uid,)),
+        "accepted": one(
+            "SELECT COUNT(*) FROM replies r JOIN posts p ON p.id=r.postId "
+            "WHERE r.uid=? AND p.acceptedReplyId=r.id", (uid,)),
+        "solved": one(
+            "SELECT COUNT(*) FROM posts WHERE uid=? AND acceptedReplyId<>''",
+            (uid,)),
+        "streak": one(
+            "SELECT MAX(streak) FROM checkins WHERE uid=?", (uid,)) or 0,
+        "focus": one(
+            "SELECT COUNT(*) FROM focus_sessions WHERE uid=? AND done=1",
+            (uid,)),
+        "flash": one("SELECT COUNT(*) FROM flashcards WHERE uid=?", (uid,)),
+    }
+
+
+def check_badges(uid):
+    """
+    检查并发放满足条件的徽章。返回新拿到的徽章 id 列表。
+
+    设计成幂等：已经有的跳过，重复调用不会重复发。
+    """
+    if not uid:
+        return []
+    conn = _connect()
+    have = badges_of(uid)
+    c = _badge_counts(conn, uid)
+    rules = {
+        "first_post": c["posts"] >= 1,
+        "posts_10": c["posts"] >= 10,
+        "posts_50": c["posts"] >= 50,
+        "replies_20": c["replies"] >= 20,
+        "checkin_7": int(c["streak"]) >= 7,
+        "checkin_30": int(c["streak"]) >= 30,
+        "accepted_1": int(c["accepted"]) >= 1,
+        "accepted_10": int(c["accepted"]) >= 10,
+        "focus_10": int(c["focus"]) >= 10,
+        "focus_50": int(c["focus"]) >= 50,
+        "flash_20": int(c["flash"]) >= 20,
+        "solved_5": int(c["solved"]) >= 5,
+    }
+    now = int(time.time() * 1000)
+    new = []
+    for bid, ok in rules.items():
+        if ok and bid not in have:
+            conn.execute(
+                "INSERT OR IGNORE INTO badges (uid, badgeId, earnedAt) VALUES (?,?,?)",
+                (uid, bid, now))
+            new.append(bid)
+    if new:
+        conn.commit()
+    return new
+
+
+def badge_index(uid):
+    """
+    给「头像旁展示」用的：最近拿到的 3 枚徽章。
+    返回 [{id, icon, name}]
+    """
+    if not uid:
+        return []
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT badgeId, earnedAt FROM badges WHERE uid=? "
+        "ORDER BY earnedAt DESC LIMIT 3", (uid,)).fetchall()
+    out = []
+    for r in rows:
+        d = _BADGE_MAP.get(r["badgeId"])
+        if d:
+            out.append({"id": d["id"], "icon": d["icon"], "name": d["name"]})
+    return out
+
+
+# ---------------------------------------------------------------- 错题本 / SRS
+
+FLASH_EF_MIN = 1.3      # ease factor 下限
+FLASH_MAX_NEW = 500     # 单用户卡片上限，防刷
+
+
+def sm2(interval, ease, reps, quality):
+    """
+    SM-2 一步计算。返回 (新 interval(天), 新 ease, 新 reps, 是否算答对)。
+
+    quality: 0-5
+      0-2 = 忘了（重置）
+      3   = 勉强想起来（间隔几乎不涨）
+      4   = 想起来了（正常）
+      5   = 秒答（加速）
+    """
+    q = max(0, min(5, int(quality)))
+    ef = float(ease or 2.5)
+    iv = max(0, int(interval or 0))
+    rp = max(0, int(reps or 0))
+
+    # EF 更新（SM-2 原公式）
+    ef = ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
+    if ef < FLASH_EF_MIN:
+        ef = FLASH_EF_MIN
+
+    if q < 3:
+        # 答错：重新开始，明天再见
+        return 1, ef, 0, False
+
+    if rp == 0:
+        ni = 1
+    elif rp == 1:
+        ni = 6
+    else:
+        ni = int(round(iv * ef)) if iv else 6
+        if ni < 1:
+            ni = 1
+    return ni, ef, rp + 1, True
+
+
+def flash_add(uid, question, answer, postId=""):
+    """录一张卡。返回 (ok, 卡 dict 或错误)。"""
+    q = (question or "").strip()
+    a = (answer or "").strip()
+    if not uid:
+        return False, "缺少用户"
+    if not q:
+        return False, "题目不能为空"
+    if not a:
+        return False, "答案不能为空"
+    if len(q) > 1000 or len(a) > 2000:
+        q, a = q[:1000], a[:2000]
+
+    conn = _connect()
+    n = conn.execute(
+        "SELECT COUNT(*) AS n FROM flashcards WHERE uid=?", (uid,)).fetchone()["n"]
+    if int(n) >= FLASH_MAX_NEW:
+        return False, "卡片太多了（上限 %d 张）" % FLASH_MAX_NEW
+
+    # 同一帖子同一题目不重复录
+    if postId:
+        dup = conn.execute(
+            "SELECT id FROM flashcards WHERE uid=? AND sourcePostId=? AND question=?",
+            (uid, postId, q)).fetchone()
+        if dup:
+            return True, {"id": dup["id"], "question": q, "answer": a,
+                          "duplicate": True}
+
+    now = int(time.time() * 1000)
+    cid = "c_" + secrets.token_hex(8)
+    conn.execute(
+        "INSERT INTO flashcards (id, uid, question, answer, sourcePostId, "
+        "next_review_at, interval, ease_factor, reps, lapses, createdAt) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (cid, uid, q, a, postId or "", now, 0, 2.5, 0, 0, now))
+    conn.commit()
+    return True, {"id": cid, "question": q, "answer": a}
+
+
+def flash_list(uid, due_only=False, limit=50):
+    """
+    列出卡片。due_only=True 只返回到期的（next_review_at <= now）。
+
+    排序：到期时间早的在前（最该复习的先看）。
+    """
+    if not uid:
+        return []
+    conn = _connect()
+    now = int(time.time() * 1000)
+    if due_only:
+        rows = conn.execute(
+            "SELECT * FROM flashcards WHERE uid=? AND next_review_at<=? "
+            "ORDER BY next_review_at ASC LIMIT ?", (uid, now, int(limit))).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM flashcards WHERE uid=? "
+            "ORDER BY next_review_at ASC LIMIT ?", (uid, int(limit))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def flash_stats(uid):
+    """今日到期数 + 总数 + 已掌握数"""
+    if not uid:
+        return {"due": 0, "total": 0, "mastered": 0}
+    conn = _connect()
+    now = int(time.time() * 1000)
+    due = conn.execute(
+        "SELECT COUNT(*) AS n FROM flashcards WHERE uid=? AND next_review_at<=?",
+        (uid, now)).fetchone()["n"]
+    total = conn.execute(
+        "SELECT COUNT(*) AS n FROM flashcards WHERE uid=?", (uid,)).fetchone()["n"]
+    # 「已掌握」= 间隔超过 21 天（大约复习 4 次以后）
+    mastered = conn.execute(
+        "SELECT COUNT(*) AS n FROM flashcards WHERE uid=? AND interval>=21",
+        (uid,)).fetchone()["n"]
+    return {"due": int(due), "total": int(total), "mastered": int(mastered)}
+
+
+def flash_review(uid, cid, quality):
+    """
+    复习一张卡，按 SM-2 更新下次复习时间。返回 (ok, 结果 或 错误)。
+    """
+    if not uid or not cid:
+        return False, "参数缺失"
+    try:
+        q = int(quality)
+    except (TypeError, ValueError):
+        return False, "quality 要 0-5"
+    q = max(0, min(5, q))
+
+    conn = _connect()
+    row = conn.execute(
+        "SELECT * FROM flashcards WHERE id=? AND uid=?", (cid, uid)).fetchone()
+    if not row:
+        return False, "卡片不存在"
+
+    iv, ef, rp, ok_answer = sm2(row["interval"], row["ease_factor"],
+                                row["reps"], q)
+    now = int(time.time() * 1000)
+    nxt = now + iv * 24 * 3600 * 1000
+    lapses = int(row["lapses"] or 0) + (0 if ok_answer else 1)
+
+    conn.execute(
+        "UPDATE flashcards SET interval=?, ease_factor=?, reps=?, lapses=?, "
+        "next_review_at=?, lastReviewedAt=? WHERE id=?",
+        (iv, ef, rp, lapses, nxt, now, cid))
+    conn.commit()
+    return True, {
+        "interval": int(iv), "ease": round(ef, 3), "reps": int(rp),
+        "correct": bool(ok_answer), "nextReviewAt": int(nxt),
+        "lapses": lapses,
+    }
+
+
+def flash_delete(uid, cid):
+    """删卡"""
+    if not uid or not cid:
+        return False, "参数缺失"
+    conn = _connect()
+    conn.execute("DELETE FROM flashcards WHERE id=? AND uid=?", (cid, uid))
+    conn.commit()
+    return True, {"deleted": True}
 
 
 # ---------------------------------------------------------------- 采纳（已解决）
