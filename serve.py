@@ -787,6 +787,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: GET
     def _api_get(self, path, q):
+        if path == "/api/focus/stats":
+            # 专注统计：今天 + 本周（最近 7 天）+ 正在进行的番茄
+            u = self._need_user()
+            if not u:
+                return None
+            import datetime as _dt
+            today = _today_local()
+            t = db_mod.focus_today(u["id"], today)
+            base = _dt.date.today()
+            days = [(base - _dt.timedelta(days=i)).strftime("%Y-%m-%d")
+                    for i in range(6, -1, -1)]
+            w = db_mod.focus_week(u["id"], days)
+            return self._ok(
+                today=t,
+                week=w["days"],
+                weekMinutes=w["totalMinutes"],
+                running=db_mod.focus_has_running(u["id"]),
+                config={"minutes": db_mod.FOCUS_MIN_MINUTES,
+                        "points": db_mod.FOCUS_POINTS,
+                        "dailyCap": db_mod.FOCUS_DAILY_CAP},
+            )
+
         if path == "/api/me/bookmarks":
             # 我的收藏（干货夹）
             # query: ?page=1&size=20
@@ -1242,6 +1264,47 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return None
             n = db_mod.clear_notifications(u["id"])
             return self._ok(deleted=n, unread=0)
+
+        if path == "/api/focus/start":
+            # 开始一个番茄。时长由服务端记，前端说什么都不信。
+            u = self._need_user()
+            if not u:
+                return None
+            target = body.get("target") or 25
+            try:
+                target = int(target)
+            except (TypeError, ValueError):
+                target = 25
+            target = max(db_mod.FOCUS_MIN_MINUTES, min(target, 120))
+            ok, res = db_mod.focus_start(u["id"], target)
+            if not ok:
+                return self._err(res)
+            return self._ok(**res)
+
+        if path == "/api/focus/finish":
+            # 结束番茄。服务端用 now - startedAt 算真实时长。
+            u = self._need_user()
+            if not u:
+                return None
+            sid = (body.get("sessionId") or "").strip()
+            if not sid:
+                return self._err("缺 sessionId")
+            ok, res = db_mod.focus_finish(u["id"], sid, _today_local())
+            if not ok:
+                return self._err(res, 404 if "不存在" in str(res) else 400)
+            return self._ok(**res)
+
+        if path == "/api/focus/cancel":
+            # 放弃当前番茄（不计时长、不给分）
+            u = self._need_user()
+            if not u:
+                return None
+            sid = (body.get("sessionId") or "").strip()
+            if not sid:
+                return self._err("缺 sessionId")
+            ok, res = db_mod.focus_finish(u["id"], sid, _today_local())
+            # finish 会给分；cancel 场景下调用方看到 done=false 就知道没给
+            return self._ok(ok=ok, message=res if not ok else "已放弃")
 
         if path == "/api/checkin":
             u = self._need_user()

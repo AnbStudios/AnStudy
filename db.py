@@ -166,6 +166,27 @@ CREATE TABLE IF NOT EXISTS checkins (
     PRIMARY KEY (uid, day)
 );
 
+-- 番茄钟专注记录
+--
+-- 为什么存 startedAt 而不是让前端报时长：
+--   前端报什么都不可信。开始时间记在服务端，
+--   结束时用 now - startedAt 算真实经过的时长。
+--
+-- day 按本地时区存，周统计时直接按字符串比大小（YYYY-MM-DD 可排序）。
+CREATE TABLE IF NOT EXISTS focus_sessions (
+    id        TEXT PRIMARY KEY,
+    uid       TEXT NOT NULL,
+    startedAt INTEGER NOT NULL,       -- 服务端时间戳（毫秒）
+    endedAt   INTEGER NOT NULL DEFAULT 0,
+    minutes   INTEGER NOT NULL DEFAULT 0,   -- 实际专注分钟数
+    target    INTEGER NOT NULL DEFAULT 25,  -- 目标时长，默认一个番茄
+    day       TEXT NOT NULL DEFAULT '',     -- YYYY-MM-DD（本地时区）
+    points    INTEGER NOT NULL DEFAULT 0,   -- 本次拿到的积分
+    done      INTEGER NOT NULL DEFAULT 0    -- 1=完成，0=中途放弃
+);
+CREATE INDEX IF NOT EXISTS idx_focus_uid_day
+    ON focus_sessions(uid, day, done);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id        TEXT PRIMARY KEY,
     uid       TEXT NOT NULL,          -- 发布任务的人
@@ -1072,6 +1093,161 @@ def balance(uid):
     _ensure_balance_table(conn)
     row = conn.execute("SELECT points FROM balances WHERE uid=?", (uid,)).fetchone()
     return int(row["points"]) if row else 0
+
+
+# ---------------------------------------------------------------- 番茄钟
+
+FOCUS_MIN_MINUTES = 25      # 满多少分钟算一个完整番茄
+FOCUS_POINTS = 20           # 一个番茄的积分
+FOCUS_DAILY_CAP = 8         # 每天最多几个番茄有积分（防刷分）
+
+
+def focus_start(uid, target=FOCUS_MIN_MINUTES):
+    """
+    开始一个番茄。返回 (ok, {sessionId} 或错误)。
+
+    如果用户上次的番茄还没结束（比如中途关了网页），
+    直接作废上一条，开新的 —— 不让悬空记录累积。
+    """
+    if not uid:
+        return False, "缺少用户"
+    conn = _connect()
+    now = int(time.time() * 1000)
+    # 作废未结束的旧记录
+    conn.execute(
+        "UPDATE focus_sessions SET done=0, endedAt=?, minutes=0 "
+        "WHERE uid=? AND endedAt=0", (now, uid))
+    sid = "f_" + secrets.token_hex(8)
+    conn.execute(
+        "INSERT INTO focus_sessions (id, uid, startedAt, target) VALUES (?,?,?,?)",
+        (sid, uid, now, int(target)))
+    conn.commit()
+    return True, {"sessionId": sid, "startedAt": now,
+                  "target": int(target), "points": FOCUS_POINTS}
+
+
+def focus_finish(uid, sid, day):
+    """
+    结束番茄。day 是本地时区的 YYYY-MM-DD（由调用方算好）。
+
+    返回 (ok, 结果)。结果含：
+      minutes  实际专注分钟数
+      done     是否算完成（满 25 分钟）
+      points   本次得分
+      capped   是否撞到每日上限
+      balance  当前积分
+
+    **关键：时长由服务端算，不看前端说什么。**
+    """
+    if not uid or not sid:
+        return False, "缺少参数"
+    conn = _connect()
+    now = int(time.time() * 1000)
+    row = conn.execute(
+        "SELECT startedAt, target, endedAt FROM focus_sessions "
+        "WHERE id=? AND uid=?", (sid, uid)).fetchone()
+    if not row:
+        return False, "这个番茄不存在"
+    if int(row["endedAt"] or 0) > 0:
+        return False, "这个番茄已经结束过了"
+
+    elapsed_ms = now - int(row["startedAt"])
+    minutes = max(0, elapsed_ms // 60000)
+    target = int(row["target"] or FOCUS_MIN_MINUTES)
+    need = max(FOCUS_MIN_MINUTES, target)
+    done = 1 if minutes >= need else 0
+
+    points = 0
+    capped = False
+    if done:
+        # 今天已经完成几个番茄？
+        today_done = conn.execute(
+            "SELECT COUNT(*) AS n FROM focus_sessions "
+            "WHERE uid=? AND day=? AND done=1", (uid, day)).fetchone()["n"]
+        if int(today_done) >= FOCUS_DAILY_CAP:
+            capped = True
+        else:
+            points = FOCUS_POINTS
+
+    conn.execute(
+        "UPDATE focus_sessions SET endedAt=?, minutes=?, day=?, done=?, points=? "
+        "WHERE id=?", (now, minutes, day, done, points, sid))
+    conn.commit()
+
+    balance = None
+    if points:
+        okp, res = add_points(uid, points, "focus",
+                              "%d 分钟专注" % minutes)
+        if okp:
+            balance = res
+        else:
+            # 加分失败也不能让番茄记录丢掉，只是没拿到分
+            points = 0
+
+    return True, {
+        "minutes": int(minutes),
+        "done": bool(done),
+        "points": int(points),
+        "capped": capped,
+        "need": int(need),
+        "balance": balance,
+    }
+
+
+def focus_today(uid, day):
+    """今天已经专注了多少分钟、拿了多少分、完成了几个番茄"""
+    if not uid:
+        return {"minutes": 0, "points": 0, "sessions": 0}
+    conn = _connect()
+    # 已结束的 + 正在进行的（进行中的按 now-startedAt 估算）
+    rows = conn.execute(
+        "SELECT minutes, points, done FROM focus_sessions "
+        "WHERE uid=? AND day=? AND done=1", (uid, day)).fetchall()
+    minutes = sum(int(r["minutes"] or 0) for r in rows)
+    points = sum(int(r["points"] or 0) for r in rows)
+    return {"minutes": minutes, "points": points, "sessions": len(rows)}
+
+
+def focus_week(uid, days):
+    """
+    最近 N 天（含今天）的专注统计。
+
+    days 是日期字符串列表，调用方按本地时区生成。
+    返回 {totalMinutes, days: [{day, minutes, sessions}], byDay: {...}}
+    """
+    if not uid or not days:
+        return {"totalMinutes": 0, "days": [], "byDay": {}}
+    conn = _connect()
+    marks = ",".join("?" * len(days))
+    rows = conn.execute(
+        "SELECT day, SUM(minutes) AS m, COUNT(*) AS n "
+        "FROM focus_sessions "
+        "WHERE uid=? AND done=1 AND day IN (%s) "
+        "GROUP BY day" % marks, (uid, *days)).fetchall()
+    by_day = {r["day"]: {"minutes": int(r["m"] or 0),
+                         "sessions": int(r["n"] or 0)} for r in rows}
+    out = []
+    total = 0
+    for d in days:
+        rec = by_day.get(d, {"minutes": 0, "sessions": 0})
+        out.append({"day": d, **rec})
+        total += rec["minutes"]
+    return {"totalMinutes": total, "days": out, "byDay": by_day}
+
+
+def focus_has_running(uid):
+    """有没有正在进行的番茄（用来恢复页面状态）"""
+    if not uid:
+        return None
+    conn = _connect()
+    row = conn.execute(
+        "SELECT id, startedAt, target FROM focus_sessions "
+        "WHERE uid=? AND endedAt=0 ORDER BY startedAt DESC LIMIT 1",
+        (uid,)).fetchone()
+    if not row:
+        return None
+    return {"sessionId": row["id"], "startedAt": int(row["startedAt"]),
+            "target": int(row["target"] or FOCUS_MIN_MINUTES)}
 
 
 def add_points(uid, delta, reason, note=""):

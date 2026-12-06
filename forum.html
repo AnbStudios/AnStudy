@@ -1771,6 +1771,71 @@
      这里补一条通用的，新加区块不用每次写内联样式。 */
   section > .panel { padding: 16px; margin-bottom: 16px; }
 
+  /* ---------------- 番茄钟 ---------------- */
+  .pomo {
+    display: flex; align-items: center; gap: 18px;
+    padding: 4px 0;
+  }
+  /* 圆环进度条：用 conic-gradient 画，不需要 SVG */
+  .pomo-ring {
+    --pct: 0;
+    flex: 0 0 auto;
+    width: 96px; height: 96px; border-radius: 50%;
+    background: conic-gradient(
+      from -90deg,
+      #ff6b6b 0%,
+      #ff9a5c calc(var(--pct) * 1%),
+      rgba(140,160,190,.18) calc(var(--pct) * 1%),
+      rgba(140,160,190,.18) 100%);
+    display: grid; place-items: center;
+    transition: background .3s linear;
+    position: relative;
+  }
+  .pomo-ring::after {
+    content: ''; position: absolute; inset: 7px; border-radius: 50%;
+    background: var(--glass-body-solid, #f7faff);
+  }
+  body.ui-dark .pomo-ring::after { background: #1b2436; }
+  .pomo-time {
+    position: relative; z-index: 1;
+    font-size: 21px; font-weight: 900; letter-spacing: -.02em;
+    color: var(--ink); font-variant-numeric: tabular-nums;
+  }
+  .pomo-info { flex: 1; min-width: 0; }
+  .pomo-title { font-size: 14px; font-weight: 800; color: var(--ink); margin-bottom: 3px; }
+  .pomo-sub { font-size: 12.5px; color: var(--ink-faint); line-height: 1.6; margin-bottom: 9px; }
+  .pomo-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  /* 运行中：主按钮变红（提醒在计时，别乱点） */
+  .pomo.running .pomo-ring {
+    background: conic-gradient(from -90deg, #ff6b6b var(--pct-fill, 0%),
+      rgba(140,160,190,.18) var(--pct-fill, 0%));
+  }
+  /* 走神检测：切走标签页时给个温柔提醒 */
+  .pomo-away {
+    font-size: 12px; color: #c0392b; margin-top: 6px; display: none;
+  }
+  .pomo-away.on { display: block; }
+
+  /* 本周专注：7 根小柱子 */
+  .focus-week {
+    display: flex; align-items: flex-end; gap: 5px; height: 42px;
+    margin: 12px 0 0; padding-top: 10px;
+    border-top: 1px dashed var(--line);
+  }
+  .fw-bar {
+    flex: 1; min-width: 0; border-radius: 4px 4px 2px 2px;
+    background: linear-gradient(180deg, #ff9a5c, #ff6b6b);
+    min-height: 3px; transition: height .3s;
+    position: relative;
+  }
+  .fw-bar.empty { background: rgba(140,160,190,.22); }
+  .fw-labels {
+    display: flex; gap: 5px; margin-top: 4px;
+    font-size: 10px; color: var(--ink-faint); text-align: center;
+  }
+  .fw-labels span { line-height: 1.2; }
+  .fw-labels span { flex: 1; min-width: 0; }
+
   /* ---------------- 收藏（干货夹） ---------------- */
   /* 收藏按钮：未收藏是幽灵按钮，已收藏变琥珀色实心 —— 一眼能看出状态 */
   .btn-bookmark {
@@ -3558,6 +3623,10 @@
           <div class="stat-row"><span>发帖</span><b id="pfPosts">0</b></div>
           <div class="stat-row"><span>留言</span><b id="pfReplies">0</b></div>
           <div class="stat-row"><span>注册时间</span><b id="pfJoined">—</b></div>
+          <div class="stat-row"><span>本周专注</span><b id="pfFocusWeek">—</b></div>
+          <div class="stat-row"><span>今日专注</span><b id="pfFocusToday">—</b></div>
+          <div class="focus-week" id="focusWeekBars"></div>
+          <div class="fw-labels" id="focusWeekLabels"></div>
         </div>
         <div class="panel glass">
           <h4>安全</h4>
@@ -3575,6 +3644,32 @@
       </aside>
     </div>
   
+    <!-- 番茄钟 -->
+    <div class="glass panel" style="margin-top:16px;padding:16px">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+        <b style="font-size:15px">专注番茄钟</b>
+        <span class="hintline" style="font-size:12px;color:var(--ink-faint)">
+          满 25 分钟自动得 20 积分
+        </span>
+      </div>
+      <div class="pomo" id="pomoBox">
+        <div class="pomo-ring" id="pomoRing">
+          <span class="pomo-time" id="pomoTime">25:00</span>
+        </div>
+        <div class="pomo-info">
+          <div class="pomo-title" id="pomoTitle">准备好了就开始</div>
+          <div class="pomo-sub" id="pomoSub">
+            关掉标签页也没关系，时间照样算。这段时间别切走。
+          </div>
+          <div class="pomo-acts">
+            <button class="btn btn-sm btn-primary" id="btnPomoStart">开始专注</button>
+            <button class="btn btn-sm btn-ghost" id="btnPomoStop" hidden>放弃</button>
+          </div>
+          <div class="pomo-away" id="pomoAway">检测到你切走了，专注时长不会增加。</div>
+        </div>
+      </div>
+    </div>
+
     <!-- 我的收藏（干货夹） -->
     <div class="glass panel" style="margin-top:16px;padding:16px">
       <div class="pool-head" style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
@@ -3875,6 +3970,22 @@
   }
 
   const ADMIN_KEY = 'xxwz_admin_token';
+
+  // 番茄钟状态。
+  //
+  // 关键设计：**倒计时以服务端的 startedAt 为准**，不用本地累加。
+  // 理由：
+  //   1. 用户刷新页面 / 关标签 / 切走，本地定时器会丢，但服务端时间一直在走
+  //   2. 本地累加容易被改（改一下变量就多算半小时）
+  // 所以本地只负责「显示」，真实时长由 /api/focus/finish 在服务端计算。
+  const pomo = {
+    sid: '',            // 当前番茄 id
+    startedAt: 0,       // 服务端返回的开始时间（毫秒）
+    target: 25,         // 目标分钟
+    timer: null,        // 本地刷新显示的定时器
+    awayTimer: null,    // 切走检测
+    awayMs: 0,          // 切走了多久
+  };
 
   // 已收藏的帖子 id 集合。
   // 只存 id 不存完整数据 —— 详情页渲染时只需判断「这个帖子收过没有」。
@@ -6268,6 +6379,194 @@
     $('pfBioCount').textContent = v.length + ' / 120';
   }
 
+  // ---------------------------------------------------------------- 番茄钟
+
+  function pomoFmt(min, sec) {
+    return (min < 10 ? '0' : '') + min + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+
+  // 根据 startedAt 算出剩余时间，刷新显示
+  function pomoTick() {
+    if (!pomo.startedAt) return;
+    const total = pomo.target * 60 * 1000;
+    const elapsed = Date.now() - pomo.startedAt;
+    let left = total - elapsed;
+    const ring = $('pomoRing');
+    const timeEl = $('pomoTime');
+    if (!timeEl) return;
+
+    if (left <= 0) {
+      timeEl.textContent = '00:00';
+      if (ring) { ring.style.setProperty('--pct', 100); ring.style.setProperty('--pct-fill', '100%'); }
+      // 到点了：自动结束并领分
+      pomoFinish(true);
+      return;
+    }
+    const m = Math.floor(left / 60000);
+    const sec = Math.floor((left % 60000) / 1000);
+    timeEl.textContent = pomoFmt(m, sec);
+    const pct = Math.min(100, (elapsed / total) * 100);
+    if (ring) {
+      ring.style.setProperty('--pct', pct.toFixed(1));
+      ring.style.setProperty('--pct-fill', pct.toFixed(1) + '%');
+    }
+  }
+
+  function pomoRenderRunning() {
+    const box = $('pomoBox');
+    const start = $('btnPomoStart');
+    const stop = $('btnPomoStop');
+    if (!box) return;
+    const running = !!pomo.sid;
+    box.classList.toggle('running', running);
+    if (start) {
+      start.textContent = running ? '正在专注…' : '开始专注';
+      start.disabled = running;
+    }
+    if (stop) stop.hidden = !running;
+    const title = $('pomoTitle');
+    const sub = $('pomoSub');
+    if (title) title.textContent = running ? '专注中，加油' : '准备好了就开始';
+    if (sub) {
+      sub.textContent = running
+        ? '关掉标签页也没关系，时间照样算。这段时间别切走。'
+        : '关掉标签页也没关系，时间照样算。满 ' + pomo.target + ' 分钟得 20 积分。';
+    }
+  }
+
+  async function pomoStart() {
+    if (pomo.sid) return;
+    try {
+      const r = await api('/api/focus/start', { method: 'POST', body: { target: 25 } });
+      if (!r.ok) throw new Error(r.error || '启动失败');
+      pomo.sid = r.sessionId;
+      pomo.startedAt = r.startedAt;
+      pomo.target = r.target || 25;
+      pomo.awayMs = 0;
+      const aw = $('pomoAway');
+      if (aw) aw.classList.remove('on');
+      pomoRenderRunning();
+      pomoTick();
+      if (pomo.timer) clearInterval(pomo.timer);
+      pomo.timer = setInterval(pomoTick, 500);
+      toast('开始专注，' + pomo.target + ' 分钟后提醒你');
+    } catch (e) {
+      toast('启动失败：' + (e.message || e), true);
+    }
+  }
+
+  async function pomoFinish(auto) {
+    if (!pomo.sid) return;
+    const sid = pomo.sid;
+    if (pomo.timer) { clearInterval(pomo.timer); pomo.timer = null; }
+    const timeEl = $('pomoTime');
+    const title = $('pomoTitle');
+    const sub = $('pomoSub');
+    try {
+      const r = await api('/api/focus/finish', {
+        method: 'POST', body: { sessionId: sid },
+      });
+      if (!r.ok) throw new Error(r.error || '结束失败');
+      if (r.done) {
+        if (r.capped) {
+          toast('专注了 ' + r.minutes + ' 分钟，今天积分已满额');
+          if (sub) sub.textContent = '专注了 ' + r.minutes + ' 分钟。今天的积分已拿满，明天继续。';
+        } else {
+          toast('专注 ' + r.minutes + ' 分钟，+' + r.points + ' 积分');
+          if (sub) sub.textContent = '专注 ' + r.minutes + ' 分钟，+'
+            + r.points + ' 积分。休息一下吧。';
+        }
+        if (title) title.textContent = '完成一个番茄';
+        if (timeEl) timeEl.textContent = '✓';
+      } else {
+        if (title) title.textContent = auto ? '时间到了' : '已放弃';
+        if (sub) sub.textContent = '这次只专注了 ' + r.minutes + ' 分钟，'
+          + '满 ' + r.need + ' 分钟才给积分。';
+        if (timeEl) timeEl.textContent = r.minutes + '分';
+      }
+    } catch (e) {
+      toast('结束失败：' + (e.message || e), true);
+    } finally {
+      pomo.sid = '';
+      pomo.startedAt = 0;
+      pomoRenderRunning();
+      if (timeEl) timeEl.textContent = '25:00';
+      setTimeout(() => {
+        if (!pomo.sid && timeEl) timeEl.textContent = '25:00';
+        if (!pomo.sid && title) title.textContent = '准备好了就开始';
+      }, 3000);
+      // 刷新统计
+      loadFocusStats();
+    }
+  }
+
+  function pomoBind() {
+    const start = $('btnPomoStart');
+    const stop = $('btnPomoStop');
+    if (start) start.onclick = pomoStart;
+    if (stop) {
+      stop.onclick = () => {
+        if (!confirm('确定放弃这次专注？已经过去的时长不会给积分。')) return;
+        pomoFinish(false);
+      };
+    }
+    // 切走标签页时温柔提醒（不用强制暂停 —— 那会让人焦虑）
+    document.addEventListener('visibilitychange', () => {
+      const aw = $('pomoAway');
+      if (!aw || !pomo.sid) return;
+      if (document.hidden) {
+        aw.classList.add('on');
+      } else {
+        aw.classList.remove('on');
+      }
+    });
+  }
+
+  // 拉专注统计，更新个人中心
+  async function loadFocusStats() {
+    if (!state.me) return;
+    try {
+      const r = await api('/api/focus/stats');
+      if (!r.ok) return;
+      const wk = $('pfFocusWeek');
+      const td = $('pfFocusToday');
+      if (wk) wk.textContent = r.weekMinutes ? (r.weekMinutes + ' 分钟') : '—';
+      if (td) {
+        td.textContent = (r.today && r.today.minutes)
+          ? (r.today.minutes + ' 分钟') : '—';
+      }
+      // 7 根柱子
+      const bars = $('focusWeekBars');
+      const labels = $('focusWeekLabels');
+      if (bars && Array.isArray(r.week)) {
+        const max = Math.max(1, ...r.week.map(d => d.minutes));
+        const WD = ['日', '一', '二', '三', '四', '五', '六'];
+        bars.innerHTML = r.week.map(d => {
+          const h = Math.round((d.minutes / max) * 100);
+          const cls = d.minutes ? '' : ' empty';
+          return '<div class="fw-bar' + cls + '" style="height:' + Math.max(3, h)
+            + '%" title="' + d.day + '：' + d.minutes + ' 分钟"></div>';
+        }).join('');
+        if (labels) {
+          labels.innerHTML = r.week.map(d => {
+            const dt = new Date(d.day + 'T00:00:00');
+            return '<span>' + WD[dt.getDay()] + '</span>';
+          }).join('');
+        }
+      }
+      // 如果有正在进行的番茄（比如刷新了页面），恢复显示
+      if (r.running && !pomo.sid) {
+        pomo.sid = r.running.sessionId;
+        pomo.startedAt = r.running.startedAt;
+        pomo.target = r.running.target || 25;
+        pomoRenderRunning();
+        pomoTick();
+        if (pomo.timer) clearInterval(pomo.timer);
+        pomo.timer = setInterval(pomoTick, 500);
+      }
+    } catch (e) { /* 静默 */ }
+  }
+
   // ---------------------------------------------------------------- 我的收藏
   //
   // 分页拉取。每页 20 条。
@@ -6385,7 +6684,8 @@
         $('pfReplies').textContent = r.replyCount != null ? r.replyCount : '—';
       }
     } catch (e) {}
-    // 收藏列表（独立请求，失败不影响个人信息显示）
+    // 专注统计 + 收藏列表（各自独立请求，互不影响）
+    loadFocusStats();
     loadMyBookmarks(1);
   }
 
@@ -8348,6 +8648,9 @@
     $('btnSaveProfile').onclick = saveProfile;
     $('btnRename').onclick = saveProfile;
     $('btnChangePw').onclick = changePassword;
+
+    // ---- 番茄钟（按钮在个人中心，bind 时已经存在）
+    pomoBind();
     $('pfRename').addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); saveProfile(); }
     });
