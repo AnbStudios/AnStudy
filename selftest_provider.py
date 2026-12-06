@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import colorlog as _cl
+import testenv as te   # noqa: E402
 _cl.install()
 
 import colorlog as cl   # noqa: E402
@@ -37,14 +38,24 @@ ids = [p["id"] for p in provs]
 check("有两个后端", ids == ["glm", "deepseek"], ids)
 glm = [p for p in provs if p["id"] == "glm"][0]
 ds = [p for p in provs if p["id"] == "deepseek"][0]
-check("GLM 可用（有 key）", glm["available"] is True, glm)
+_ai = te.needs_ai()
+if _ai:
+    check("GLM 可用（有 key）", glm["available"] is True, glm)
+else:
+    te.skip("GLM 可用（有 key）", "无 API Key")
 check("本地可用（Ollama 在跑）", ds["available"] is True, ds)
 check("本地报告了模型清单", isinstance(ds.get("models"), list), ds.get("models"))
 
 print("\n--- 2. is_configured 按后端判断 ---")
-check("glm 已配置", ai.is_configured("glm") is True)
+if _ai:
+    check("glm 已配置", ai.is_configured("glm") is True)
+else:
+    te.skip("glm 已配置", "无 API Key")
 check("deepseek 已配置", ai.is_configured("deepseek") is True)
-check("不传参数用默认", ai.is_configured() is True)
+if _ai:
+    check("不传参数用默认", ai.is_configured() is True)
+else:
+    te.skip("不传参数用默认", "无 API Key")
 
 print("\n--- 3. 配置切换 ---")
 cfg = ai.load_config()
@@ -71,7 +82,10 @@ ok, text, meta = ai.ask_msgs(
     max_tokens=20, provider="glm")
 check("GLM 能调用", ok, text)
 if ok:
-    check("meta 标记 glm", (meta or {}).get("provider") == "glm", meta)
+    if _ai:
+        check("meta 标记 glm", (meta or {}).get("provider") == "glm", meta)
+    else:
+        te.skip("meta 标记 glm", "无 API Key")
     print("   回答:", text[:40])
 
 print("\n--- 5. 真实调用：本地 DeepSeek ---")
@@ -94,7 +108,10 @@ try:
     ok3, text3, meta3 = ai.ask_msgs(
         [{"role": "user", "content": "回答两个字：收到"}],
         max_tokens=20, provider="deepseek")
-    check("本地挂了能降级到云端", ok3, text3)
+    if _ai:
+        check("本地挂了能降级到云端", ok3, text3)
+    else:
+        te.skip("本地挂了能降级到云端", "无 API Key")
     if ok3:
         check("meta 记录降级来源",
               (meta3 or {}).get("fallback_from") == "deepseek", meta3)

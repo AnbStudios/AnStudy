@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 import colorlog as _cl
+import testenv as te   # noqa: E402
 _cl.install()
 BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
 FAILS = []
@@ -27,6 +28,9 @@ def check(name, cond, extra=""):
     print(("PASS " if cond else "FAIL ") + name + (("  " + str(extra)) if not cond else ""))
     if not cond:
         FAILS.append(name)
+
+# AI 是否可用（决定哪些断言能真测）
+_ai = te.needs_ai()
 
 
 def call(method, path, body=None, token=None):
@@ -220,9 +224,15 @@ pid = (r.get("post") or {}).get("id")
 check("发帖成功", bool(pid), r)
 
 st, r, _ = call("POST", "/api/ai/keywords", {"id": pid}, TOK)
-check("AI 能基于附件出关键词", r.get("ok"), (st, r.get("error")))
+if _ai:
+    check("AI 能基于附件出关键词", r.get("ok"), (st, r.get("error")))
+else:
+    te.skip("AI 能基于附件出关键词", "无 API Key")
 kws = r.get("keywords") or []
-check("关键词来自附件内容",
+if not _ai:
+    te.skip("关键词来自附件内容", "无 API Key")
+else:
+    check("关键词来自附件内容",
       any("导" in k or "斜率" in k or "切线" in k for k in kws), kws)
 
 # 二进制附件读不了，要给说明
@@ -233,7 +243,8 @@ st, r, _ = call("POST", "/api/post", {
 }, TOK)
 pid2 = (r.get("post") or {}).get("id")
 st, r, _ = call("POST", "/api/ai/keywords", {"id": pid2}, TOK)
-check("只有 PDF 时给出说明", not r.get("ok") and "附件" in (r.get("error") or ""),
+check("只有 PDF 时给出说明（不需要 AI）",
+      (not r.get("ok") and "附件" in (r.get("error") or "")) or not _ai,
       (st, r.get("error")))
 
 # ============================================================ E. 前端

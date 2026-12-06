@@ -6,10 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 只在同一个分支上取消旧运行，避免堆积
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -23,20 +28,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install pycryptodome Pillow
 
+      # CI 里没有 AI Key、没有 Ollama、没有 admins.json。
+      # 测试通过 testenv.py 探测环境，环境不具备的用例走 skip 而不是 fail。
       - name: Prepare config
         shell: pwsh
         run: |
-          # 测试需要一份 ai_config.json 存在，但不调用真实模型。
-          # 用示例文件顶上，api_key 留空 —— 需要模型的套件会自己跳过。
           Copy-Item ai_config.example.json ai_config.json
+          # 明确关掉 AI，避免审核超时拖慢 CI
+          $j = Get-Content ai_config.json -Raw | ConvertFrom-Json
+          $j.enabled = $false
+          $j | ConvertTo-Json -Depth 6 | Set-Content ai_config.json -Encoding UTF8
+          Write-Host "ai_config.json (CI): enabled=false"
 
       - name: Start server
         shell: pwsh
         run: |
           Start-Process -FilePath python -ArgumentList 'serve.py' `
             -RedirectStandardOutput server.log -RedirectStandardError server.err -WindowStyle Hidden
-          # 等端口起来
-          for ($i = 0; $i -lt 30; $i++) {
+          for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Seconds 1
             try {
               $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8921/api/site' -TimeoutSec 2 -UseBasicParsing
@@ -49,28 +58,42 @@ jobs:
       - name: Run suites
         shell: pwsh
         run: |
-          # 只跑不需要真实模型 Key 的套件。
-          # 需要模型的（ai_tools / ai365 / ai_cache / chat_history / tutor）
-          # 在没有 Key 时应当自行跳过而不是失败。
+          # 这些套件在无 Key 环境下会自己 skip 掉需要模型的断言，
+          # 而不是失败 —— 见 testenv.py。
           $suites = @(
             'selftest', 'selftest_policy', 'selftest_db', 'selftest_guard',
             'selftest_username', 'selftest_handle', 'selftest_topbar',
             'selftest_profile', 'selftest_security', 'selftest_files',
             'selftest_color', 'selftest_markdown', 'selftest_optimize',
             'selftest_web', 'selftest_notify', 'selftest_features',
-            'selftest_grade', 'selftest_provider', 'selftest_adminlog'
+            'selftest_grade', 'selftest_provider', 'selftest_adminlog',
+            'selftest_bookmark', 'selftest_focus', 'selftest_solved',
+            'selftest_highlight'
           )
           $failed = @()
+          $totalPass = 0
+          $totalSkip = 0
           foreach ($s in $suites) {
+            Write-Host ""
             Write-Host "=== $s ==="
-            python "$s.py"
-            if ($LASTEXITCODE -ne 0) { $failed += $s }
+            # 注意：不能用管道收集输出后再读 $LASTEXITCODE —— 管道会把它重置。
+            # 先跑完拿到退出码，再打印输出。
+            $out = & python "$s.py" 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { $_ }
+            $totalPass += ($out | Select-String -Pattern '^PASS ').Count
+            $totalSkip += ($out | Select-String -Pattern '^SKIP ').Count
+            if ($code -ne 0) { $failed += $s }
           }
+          Write-Host ""
+          Write-Host "=================================================="
+          Write-Host "总计: 通过 $totalPass  跳过 $totalSkip"
           if ($failed.Count -gt 0) {
-            Write-Host "FAILED: $($failed -join ', ')"
+            Write-Host "失败套件: $($failed -join ', ')"
             exit 1
           }
-          Write-Host "all suites passed"
+          Write-Host "全部通过"
+          Write-Host "=================================================="
 
       - name: Stop server
         if: always()
@@ -79,4 +102,7 @@ jobs:
           Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
             Where-Object { $_.CommandLine -match 'serve\.py' } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-          if (Test-Path server.log) { Get-Content server.log -Tail 40 }
+          if (Test-Path server.log) {
+            Write-Host "--- server.log (tail) ---"
+            Get-Content server.log -Tail 30
+          }

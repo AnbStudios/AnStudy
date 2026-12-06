@@ -58,6 +58,15 @@ check("注册", r.get("ok"), r)
 UID = (r.get("user") or {}).get("id")
 ORIG_HANDLE = (r.get("user") or {}).get("handle")
 
+# 再注册一个账号，专门用来占「已被使用」的名字。
+# 不能硬编码 AnxueP —— 那是本机账号，CI 里不存在，
+# 改名不会被拒，后面一串断言全挂。
+TAKEN = "taken_" + S
+st2, r2 = call("POST", "/api/auth/register",
+               {"name": TAKEN, "password": "pw123456",
+                "email": TAKEN + "@e.com", "handle": "tkn" + S})
+creds.append(TAKEN)
+
 # ============================================================ A. 资料字段
 print("\n--- A. 资料字段 ---")
 st, r = call("GET", "/api/auth/me", token=TOK)
@@ -146,7 +155,7 @@ st, r = call("POST", "/api/me/rename", {"name": "玩" * 5}, token=TOK)
 check("含禁词被拒", not r.get("ok"), r)
 check("禁词提示说明了原因", "游戏" in (r.get("error") or "") or "学习" in (r.get("error") or ""),
       r.get("error"))
-st, r = call("POST", "/api/me/rename", {"name": "AnxueP"}, token=TOK)
+st, r = call("POST", "/api/me/rename", {"name": TAKEN}, token=TOK)
 check("重名被拒", not r.get("ok"), r)
 st, r = call("POST", "/api/me/rename", {"name": "ab" * 11}, token=TOK)
 check("超 20 位被拒", not r.get("ok"), r)
