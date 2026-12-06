@@ -19,7 +19,7 @@ import subprocess
 import sys
 import zipfile
 
-ROOT = r"D:\dsh\xxwz"
+ROOT = HERE
 OUT_DIR = r"D:\dsh"          # 和 xxwz 同级
 OUT_ZIP = os.path.join(OUT_DIR, "AnStudy.zip")
 GIT = r"D:\Program Files\Git\cmd\git.exe"
