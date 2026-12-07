@@ -52,7 +52,14 @@ if _ai:
     check("GLM 可用（有 key）", glm["available"] is True, glm)
 else:
     te.skip("GLM 可用（有 key）", "无 API Key")
-check("本地可用（Ollama 在跑）", ds["available"] is True, ds)
+# Ollama 是本地服务，CI 里没有。
+# 断言「Ollama 在跑」等于断言「这台机器装了 Ollama」，那是环境不是代码。
+_ds_up = ds.get("available") is True
+if _ds_up:
+    check("本地可用（Ollama 在跑）", True)
+else:
+    te.skip("本地可用（Ollama 在跑）", "本机没有 Ollama")
+# 无论有没有 Ollama，字段本身都必须存在且类型正确
 check("本地报告了模型清单", isinstance(ds.get("models"), list), ds.get("models"))
 
 print("\n--- 2. is_configured 按后端判断 ---")
@@ -60,7 +67,10 @@ if _ai:
     check("glm 已配置", ai.is_configured("glm") is True)
 else:
     te.skip("glm 已配置", "无 API Key")
-check("deepseek 已配置", ai.is_configured("deepseek") is True)
+if _ds_up:
+    check("deepseek 已配置", ai.is_configured("deepseek") is True)
+else:
+    te.skip("deepseek 已配置", "本机没有 Ollama")
 if _ai:
     check("不传参数用默认", ai.is_configured() is True)
 else:
@@ -89,7 +99,10 @@ print("\n--- 4. 真实调用：GLM ---")
 ok, text, meta = ai.ask_msgs(
     [{"role": "user", "content": "回答两个字：收到"}],
     max_tokens=20, provider="glm")
-check("GLM 能调用", ok, text)
+if _ai:
+    check("GLM 能调用", ok, text)
+else:
+    te.skip("GLM 能调用", "无 API Key")
 if ok:
     if _ai:
         check("meta 标记 glm", (meta or {}).get("provider") == "glm", meta)
@@ -101,11 +114,27 @@ print("\n--- 5. 真实调用：本地 DeepSeek ---")
 ok2, text2, meta2 = ai.ask_msgs(
     [{"role": "user", "content": "回答两个字：收到"}],
     max_tokens=80, provider="deepseek")
-check("本地能调用", ok2, text2)
-if ok2:
-    check("meta 标记 deepseek", (meta2 or {}).get("provider") == "deepseek", meta2)
+# _ds_up 说的是「Ollama 在跑」，所以没有它时走的一定是降级路径
+_auto_ds = bool(_ai and _ds_up)
+_prov_ok = bool(ok2)
+if _auto_ds:
+    check("本地能调用", ok2, text2)
+elif _ai:
+    te.skip("本地能调用（真实 Ollama）", "本机没有 Ollama，走降级")
+else:
+    te.skip("本地能调用", "无 API Key")
+# 只有本地 Ollama 真的在跑，meta 才会标记 deepseek。
+# 没有 Ollama 时 ask_msgs 会**自动降级到 GLM**，meta2.provider 就是 "glm" ——
+# 这时候断言 meta 是 deepseek 等于断言「本机装了 Ollama」，那不是代码问题。
+# （第一版只看 ok2 就断言，本地没 Ollama 却调通了降级，于是误报。）
+_meta_prov = (meta2 or {}).get("provider")
+if _auto_ds:
+    check("meta 标记 deepseek", _meta_prov == "deepseek", meta2)
     check("有耗时", isinstance((meta2 or {}).get("ms"), int), meta2)
-    print("   回答:", text2[:40].replace("\n", " "))
+elif _prov_ok:
+    # 降级路径：能调通就行，provider 允许是 glm
+    check("无 Ollama 时降级到云端", _meta_prov in ("glm", "deepseek"), meta2)
+    print("   回答（降级）:", text2[:40].replace("\n", " "))
 
 print("\n--- 6. 降级逻辑 ---")
 # 临时把本地地址改错，看是否降级到云端

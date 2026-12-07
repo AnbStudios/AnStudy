@@ -145,9 +145,15 @@ if _ai:
 else:
     te.skip("AI 拒绝发帖 (422)", "无 API Key")
     te.skip("AI 拒绝给出原因", "无 API Key")
-check("拒绝后库里没脏数据",
-      db.stats()["posts"] == BASE_STATS["posts"],
-      (db.stats()["posts"], BASE_STATS["posts"]))
+# 「没脏数据」只有在 AI 真的拦截过之后才有意义。
+# 无 Key 时 AI 审核不工作，「今天心情不太好」那篇会被**正常创建**，
+# 帖子数增加 1 是预期结果，不是 bug —— 原来无条件断言，CI 里必然挂。
+if _ai:
+    check("拒绝后库里没脏数据",
+          db.stats()["posts"] == BASE_STATS["posts"],
+          (db.stats()["posts"], BASE_STATS["posts"]))
+else:
+    te.skip("拒绝后库里没脏数据", "无 API Key")
 
 # 绕过词表的游戏话题：用不含任何词表词的说法，逼 AI 自己判断
 st, r = call("POST", "/api/post",
@@ -156,9 +162,12 @@ if _ai:
     check("AI 拒绝绕过词表的游戏话题", st == 422, (st, r))
 else:
     te.skip("AI 拒绝绕过词表的游戏话题", "无 API Key")
-check("仍然没脏数据",
-      db.stats()["posts"] == BASE_STATS["posts"],
-      (db.stats()["posts"], BASE_STATS["posts"]))
+if _ai:
+    check("仍然没脏数据",
+          db.stats()["posts"] == BASE_STATS["posts"],
+          (db.stats()["posts"], BASE_STATS["posts"]))
+else:
+    te.skip("仍然没脏数据", "无 API Key")
 
 # 正常学习内容放行
 st, r = call("POST", "/api/post",

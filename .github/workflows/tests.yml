@@ -56,6 +56,9 @@ jobs:
 
       - name: Start server
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
         run: |
           # 先做一遍「能不能 import」的检查。
           # 如果模块导入阶段就炸，下面 Start-Process 只会看到一个秒退的进程，
@@ -71,43 +74,63 @@ jobs:
           Write-Host "--- preflight: python info ---"
           python -c "import sys; print('executable:', sys.executable); print('version:', sys.version)"
 
-          $p = Start-Process -FilePath python -ArgumentList 'serve.py' `
-            -RedirectStandardOutput server.log -RedirectStandardError server.err `
-            -WindowStyle Hidden -PassThru
-          Write-Host "server pid: $($p.Id)"
+          # 关键：服务必须跑在**这一步之外**。
+          #
+          # 之前用 Start-Process 起服务，它是这一步的子进程。
+          # GitHub Actions 在每一步结束时会把整个进程树收拾掉，
+          # 于是 Start server 报 success，进入 Run suites 时 8921 已经没人听了 ——
+          # 所有 HTTP 套件清一色 WinError 10061 连接被拒，
+          # 而纯数据层的 selftest_db 却能通过，正好对上。
+          #
+          # 用 Scheduled Task 拉起：它由 Task Scheduler 持有，
+          # 不属于本步骤的进程树，步骤结束也不会被带走。
+          $logDir = $PWD.Path
+          $wrapper = Join-Path $logDir 'run_server.cmd'
+          @"
+@echo off
+cd /d "$logDir"
+rem Scheduled Task 不继承步骤的环境变量，这里单独设
+set PYTHONIOENCODING=utf-8
+set PYTHONUTF8=1
+python serve.py > server.log 2> server.err
+"@ | Set-Content $wrapper -Encoding ASCII
 
+          $taskName = 'anstudy-ci-server'
+          schtasks /Create /TN $taskName /TR "`"$wrapper`"" /SC ONCE /ST 00:00 /F | Out-Null
+          schtasks /Run /TN $taskName | Out-Null
+          Write-Host "server started as scheduled task: $taskName"
+
+          $up = $false
           for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Seconds 1
-            if ($p.HasExited) {
-              Write-Host "!! server exited early with code $($p.ExitCode)"
-              Write-Host "--- server.log ---"
-              Get-Content server.log -ErrorAction SilentlyContinue
-              Write-Host "--- server.err ---"
-              Get-Content server.err -ErrorAction SilentlyContinue
-              Write-Host "--- rerun in foreground to capture traceback ---"
-              # 重定向可能吞掉 traceback（比如崩溃发生在输出重定向就绪之前）。
-              # 前台再跑一次，直接拿控制台输出。
-              python serve.py 2>&1 | Select-Object -First 60
-              throw "server exited before listening (see logs above)"
-            }
             try {
               $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8921/api/site' -TimeoutSec 2 -UseBasicParsing
-              if ($r.StatusCode -eq 200) { Write-Host "server up"; exit 0 }
+              if ($r.StatusCode -eq 200) { Write-Host "server up after $($i+1)s"; $up = $true; break }
             } catch {}
           }
 
-          Write-Host "!! server did not answer in 40s (pid $($p.Id), exited=$($p.HasExited))"
-          Write-Host "--- server.log ---"
-          Get-Content server.log -ErrorAction SilentlyContinue
-          Write-Host "--- server.err ---"
-          Get-Content server.err -ErrorAction SilentlyContinue
-          Write-Host "--- port 8921 ---"
-          Get-NetTCPConnection -LocalPort 8921 -ErrorAction SilentlyContinue |
-            Format-Table -AutoSize | Out-String | Write-Host
-          throw "server did not start"
+          if (-not $up) {
+            Write-Host "!! server did not answer in 40s"
+            Write-Host "--- task status ---"
+            schtasks /Query /TN $taskName /V /FO LIST 2>&1 | Select-Object -First 30
+            Write-Host "--- server.log ---"
+            Get-Content server.log -ErrorAction SilentlyContinue
+            Write-Host "--- server.err ---"
+            Get-Content server.err -ErrorAction SilentlyContinue
+            Write-Host "--- port 8921 ---"
+            Get-NetTCPConnection -LocalPort 8921 -ErrorAction SilentlyContinue |
+              Format-Table -AutoSize | Out-String | Write-Host
+            throw "server did not start"
+          }
 
       - name: Run suites
         shell: pwsh
+        env:
+          # runner 的控制台是 cp1252，测试自己 print 中文就会抛
+          # UnicodeEncodeError（selftest_color、selftest_launchers 就是这么挂的）。
+          # 强制 Python 用 UTF-8 写 stdout/stderr。
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: '1'
         run: |
           # 这些套件在无 Key 环境下会自己 skip 掉需要模型的断言，
           # 而不是失败 —— 见 testenv.py。
@@ -150,6 +173,9 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          # 服务是 Scheduled Task 拉起来的，先结束任务再杀进程
+          schtasks /End /TN anstudy-ci-server 2>$null | Out-Null
+          schtasks /Delete /TN anstudy-ci-server /F 2>$null | Out-Null
           Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
             Where-Object { $_.CommandLine -match 'serve\.py' } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
