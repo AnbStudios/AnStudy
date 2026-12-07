@@ -255,7 +255,22 @@ check("只有 PDF 时给出说明（不需要 AI）",
 
 # ============================================================ E. 前端
 print("\n--- E. 前端 ---")
-HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
+# 读 forum.html + style.css（CSS 已拆成独立文件）
+def READ_PAGE():
+    import os as _o
+    _root = _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))
+    _h = open(_o.path.join(_root, 'forum.html'), encoding='utf-8').read()
+    _c = _o.path.join(_root, 'style.css')
+    # CSS 必须拼在**最前面**：测试普遍用
+    #   CSS = HTML[HTML.find("<style>"):HTML.find("</style>")]
+    # 取「第一个 style 块」。forum.html 拆出 CSS 后还留着一个 <style>，
+    # 但那是 JS 字符串里的沙盒 iframe 样式。拼在末尾的话 find 拿到的就是那个，
+    # 所有样式断言都会失败。
+    if _o.path.isfile(_c):
+        _h = ('<style>\n' + open(_c, encoding='utf-8').read() + '\n</style>\n') + _h
+    return _h
+
+HTML = READ_PAGE()
 for eid in ("btnPickFile", "cmpFileInput", "cmpFiles"):
     check("发帖页有 %s" % eid, 'id="%s"' % eid in HTML)
 for fn in ("renderCmpFiles", "uploadFiles", "filesHTML", "fileExt", "fmtSize"):

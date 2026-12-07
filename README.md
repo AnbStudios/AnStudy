@@ -53,6 +53,7 @@ python tests/selftest_markdown.py   # one suite
 - [Configuration](#configuration)
 - [Security](#security)
 - [Testing](#testing)
+- [API reference](API.md)
 - [Status](#status)
 - [Known Limitations](#known-limitations)
 - [License](#license)
@@ -99,6 +100,8 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Full-text search | SQLite FTS5 with CJK bigram tokenising, hits highlighted |
 | Syntax highlighting | Bundled highlight.js 11 (36 languages, offline), dark theme with VS Code Dark+ colors, copy / run on every block |
 | Code sandbox | `html` / `js` blocks get a **Run** button that renders in an isolated iframe |
+| Knowledge graph | Posts, tags, authors and categories as a force-directed network. Hand-written layout, no D3 |
+| Mind map | Long post? Pull its structure out as a Mermaid flowchart in one click. Cached per post |
 
 ### AI
 
@@ -113,6 +116,8 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Writing polish | Fixes wording while preserving meaning and tone |
 | Forum Q&A (RAG) | Answers using your own community's posts, with citations |
 | Engine choice | Per-user switch between GLM cloud and local DeepSeek; auto-fallback if one is down |
+| Pair programming | In-page editor with three modes: **complete** (keep writing), **review** (find logic errors and leaks), **explain** |
+| Daily challenge | One AI-written multiple-choice question a day, +10 points when correct. Cached per date, generated once |
 
 ### Community
 
@@ -126,6 +131,8 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Solved marker | Post as a question; when the asker accepts an answer, the title gets a green [Solved] badge — easy to find later |
 | Focus timer | Pomodoro: 25 minutes, 20 points on completion. **Duration is measured server-side** — editing the client does nothing; capped at 8 per day |
 | Bookmarks | One-click save any post to a personal collection; revisit it from your profile. **Private** — nobody else sees what you saved |
+| GitHub | Bind a GitHub account on your profile to show repos, stars and a commit heatmap. Cached 6h so it does not burn the API quota |
+| Daily leaderboard | Everyone who answered today, fastest correct answer first |
 
 ### UX
 

@@ -28,7 +28,22 @@ _cl.install()
 import colorlog as cl   # noqa: E402
 
 ROOT = HERE
-HTML = io.open(os.path.join(ROOT, "forum.html"), encoding="utf-8").read()
+# 读 forum.html + style.css（CSS 已拆成独立文件）
+def READ_PAGE():
+    import os as _o
+    _root = _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))
+    _h = open(_o.path.join(_root, 'forum.html'), encoding='utf-8').read()
+    _c = _o.path.join(_root, 'style.css')
+    # CSS 必须拼在**最前面**：测试普遍用
+    #   CSS = HTML[HTML.find("<style>"):HTML.find("</style>")]
+    # 取「第一个 style 块」。forum.html 拆出 CSS 后还留着一个 <style>，
+    # 但那是 JS 字符串里的沙盒 iframe 样式。拼在末尾的话 find 拿到的就是那个，
+    # 所有样式断言都会失败。
+    if _o.path.isfile(_c):
+        _h = ('<style>\n' + open(_c, encoding='utf-8').read() + '\n</style>\n') + _h
+    return _h
+
+HTML = READ_PAGE()
 JS = re.findall(r"<script>(.*?)</script>", HTML, re.S)[0]
 CSS = HTML[HTML.find("<style>"):HTML.find("</style>")]
 FAILS = []
@@ -198,8 +213,18 @@ check("JS 大括号平衡", JS.count("{") == JS.count("}"),
       (JS.count("{"), JS.count("}")))
 check("CSS 大括号平衡", CSS.count("{") == CSS.count("}"),
       (CSS.count("{"), CSS.count("}")))
-# 只能有一个主样式表（沙盒内嵌的不算）
-check("主样式表只有一个", HTML.split("</head>")[0].count("<style>") == 1)
+# 主样式表不能出现两份。
+#
+# 原来断言的是「</head> 之前只有一个 <style>」。
+# CSS 拆到 style.css 之后，read_page() 会把 CSS 前置拼进来，
+# forum.html 里还留着一个 <style>（沙盒 iframe 用的），数量就成了 2。
+# 但真正要防的是「同一份样式被复制两遍」—— 那会让体积翻倍、
+# 规则互相覆盖。所以改成检查样式表头是否重复。
+_main_css_marker = "AnStudy 主样式表"
+check("主样式表只有一个", HTML.count(_main_css_marker) == 1,
+      HTML.count(_main_css_marker))
+# style.css 确实被引用了
+check("引用了 style.css", "/style.css" in HTML)
 
 # 检查是否有明显的选择器冲突：.modal 类没样式
 check("kbHelp 用 modal-mask", 'class="modal-mask" id="kbHelp"' in HTML)

@@ -26,7 +26,22 @@ import re
 import sys
 
 # 用脚本自身所在目录，别写死本机路径
-HTML = open(os.path.join(HERE, 'forum.html'), encoding="utf-8").read()
+# 读 forum.html + style.css（CSS 已拆成独立文件）
+def READ_PAGE():
+    import os as _o
+    _root = _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))
+    _h = open(_o.path.join(_root, 'forum.html'), encoding='utf-8').read()
+    _c = _o.path.join(_root, 'style.css')
+    # CSS 必须拼在**最前面**：测试普遍用
+    #   CSS = HTML[HTML.find("<style>"):HTML.find("</style>")]
+    # 取「第一个 style 块」。forum.html 拆出 CSS 后还留着一个 <style>，
+    # 但那是 JS 字符串里的沙盒 iframe 样式。拼在末尾的话 find 拿到的就是那个，
+    # 所有样式断言都会失败。
+    if _o.path.isfile(_c):
+        _h = ('<style>\n' + open(_c, encoding='utf-8').read() + '\n</style>\n') + _h
+    return _h
+
+HTML = READ_PAGE()
 FAILS = []
 # 彩色控制台输出
 import colorlog as _cl  # noqa: E402
@@ -159,8 +174,15 @@ check("CSS 花括号平衡", css.count("{") == css.count("}"),
 js = re.findall(r"<script>(.*?)</script>", HTML, re.S)[0]
 check("JS 花括号平衡", js.count("{") == js.count("}"),
       "%d / %d" % (js.count("{"), js.count("}")))
-# 代码沙盒里内嵌的 <style> 是注入到 iframe 的，不算主样式表，要排除
-check("主样式表只有一个", HTML.split("</head>")[0].count("<style>") == 1, HTML.split("</head>")[0].count("<style>"))
+# 主样式表不能出现两份。
+#
+# 原来断言「</head> 之前只有一个 <style>」。CSS 拆到 style.css 之后，
+# READ_PAGE() 会把 style.css 前置拼进来，而 forum.html 正文里本来就有一个
+# <style>（buildSandboxDoc 给 iframe 用的），split("</head>") 又拿不到 head，
+# 于是一路数到 3。真正要防的是「同一份样式被复制两遍」。
+check("主样式表只有一个", HTML.count("AnStudy 主样式表") == 1,
+      HTML.count("AnStudy 主样式表"))
+check("引用了 style.css", "/style.css" in HTML)
 
 print()
 print("FAILED: %d" % len(FAILS))

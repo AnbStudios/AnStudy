@@ -151,3 +151,28 @@ def env_banner():
         "admins.json=%s" % ("yes" if has_admins() else "no"),
     ]
     print("环境: " + "  ".join(parts))
+
+
+def read_page():
+    """
+    读 forum.html，并把 style.css 拼在后面。
+
+    返回的是「页面 + 样式」的完整文本，供静态断言使用。
+    CSS 在 2026-12 从 forum.html 拆到了 style.css，
+    但很多测试要断言「某条 CSS 规则存在」，不应该让它们关心文件在哪。
+    所以这里统一拼好给他们。
+    """
+    import os as _o
+    root = _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))
+    html = open(_o.path.join(root, "forum.html"), encoding="utf-8").read()
+    css_path = _o.path.join(root, "style.css")
+    if _o.path.isfile(css_path):
+        css = open(css_path, encoding="utf-8").read()
+        # 必须**插在最前面**。
+    #
+    # 很多测试用 CSS = HTML[HTML.find("<style>"):HTML.find("</style>")] 取样式块，
+    # 那是「第一个 style 块」。forum.html 拆出 CSS 后还留着一个 <style> ——
+    # 但那是 JS 字符串里的沙盒 iframe 样式。
+    # 如果拼在末尾，find 拿到的就是那个沙盒块，所有样式断言都会失败。
+    head = "<style>\n" + css + "\n</style>\n"
+    return head + html

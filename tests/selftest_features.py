@@ -40,7 +40,22 @@ BASE = os.environ.get("ASS_BASE", "http://127.0.0.1:8921")
 ROOT = HERE
 FAILS = []
 
-HTML = io.open(os.path.join(ROOT, "forum.html"), encoding="utf-8").read()
+# 读 forum.html + style.css（CSS 已拆成独立文件）
+def READ_PAGE():
+    import os as _o
+    _root = _o.path.dirname(_o.path.dirname(_o.path.abspath(__file__)))
+    _h = open(_o.path.join(_root, 'forum.html'), encoding='utf-8').read()
+    _c = _o.path.join(_root, 'style.css')
+    # CSS 必须拼在**最前面**：测试普遍用
+    #   CSS = HTML[HTML.find("<style>"):HTML.find("</style>")]
+    # 取「第一个 style 块」。forum.html 拆出 CSS 后还留着一个 <style>，
+    # 但那是 JS 字符串里的沙盒 iframe 样式。拼在末尾的话 find 拿到的就是那个，
+    # 所有样式断言都会失败。
+    if _o.path.isfile(_c):
+        _h = ('<style>\n' + open(_c, encoding='utf-8').read() + '\n</style>\n') + _h
+    return _h
+
+HTML = READ_PAGE()
 SERVE = io.open(os.path.join(ROOT, "serve.py"), encoding="utf-8").read()
 DBPY = io.open(os.path.join(ROOT, "db.py"), encoding="utf-8").read()
 RAG = io.open(os.path.join(ROOT, "rag.py"), encoding="utf-8").read()
