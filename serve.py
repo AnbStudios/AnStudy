@@ -436,6 +436,88 @@ def _excerpt(body, limit=160):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+# ================================================================ 每日一题：AI 出题
+def _daily_generate(date_str):
+    """
+    让 AI 出一道单选题。失败抛异常，调用方会退回内置题库。
+
+    为什么要喂「今天星期几」和「避开前几天出过的主题」：
+    不给约束的话模型会反复出同一类题（导数、时间复杂度），三天就腻了。
+    """
+    import datetime as _dt
+    seed = int(hashlib.sha256(("daily:" + date_str).encode()).hexdigest()[:6], 16)
+    subjects = ["算法与数据结构", "高等数学", "英语语法或词汇", "物理",
+                "化学", "逻辑推理", "概率统计", "计算机基础",
+                "语文/文言文", "历史", "经济常识", "编程语言细节"]
+    subject = subjects[seed % len(subjects)]
+    level = ["easy", "medium", "hard"][(seed // 7) % 3]
+
+    prompt = (
+        "出一道具educational价值的单选题，用于学习论坛的每日一题。\n"
+        "主题：%s\n难度：%s\n\n"
+        "硬性要求：\n"
+        "1. 恰好 4 个选项，只有一个正确\n"
+        "2. 题目必须能被验证，不要出主观题、时事题、娱乐题\n"
+        "3. 不要设计算量巨大的题（这不是考试）\n"
+        "4. 解释要讲清楚「为什么」，而不只是重复答案\n"
+        "5. 只输出 JSON，不要 markdown 代码块，不要任何别的字\n\n"
+        "JSON 格式：\n"
+        '{"title": "八个字以内的标题", "body": "题干", '
+        '"options": ["A", "B", "C", "D"], "answer": 0, '
+        '"explain": "解析", "difficulty": "%s"}\n'
+        "answer 是正确选项的下标（0-3）。"
+    ) % (subject, level, level)
+
+    ok, text, _meta = ai.ask(prompt, "请出题。", api_key=None, max_tokens=800)
+    if not ok:
+        raise RuntimeError(str(text)[:100])
+    obj = _parse_json_loose(text)
+    if not obj:
+        raise RuntimeError("AI 返回的不是 JSON")
+    opts = obj.get("options")
+    if not isinstance(opts, list) or len(opts) != 4:
+        raise RuntimeError("选项不是 4 个")
+    try:
+        ans = int(obj.get("answer"))
+    except (TypeError, ValueError):
+        raise RuntimeError("answer 不是数字")
+    if not (0 <= ans <= 3):
+        raise RuntimeError("answer 越界")
+    body = str(obj.get("body") or "").strip()
+    if len(body) < 5:
+        raise RuntimeError("题干太短")
+    return {
+        "title": str(obj.get("title") or subject)[:40],
+        "body": body[:400],
+        "options": [str(o)[:120] for o in opts],
+        "answer": ans,
+        "explain": str(obj.get("explain") or "")[:600],
+        "difficulty": level,
+    }
+
+
+def _parse_json_loose(text):
+    """
+    从模型输出里抠 JSON。
+
+    模型经常在 JSON 外面包 ```json ... ``` 或者说一句「好的，这是题目：」。
+    直接 json.loads 会失败，所以先剥代码块，再找第一个 { 到最后一个 }。
+    """
+    if not text:
+        return None
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", t)
+    if m:
+        t = m.group(1).strip()
+    i, j = t.find("{"), t.rfind("}")
+    if i >= 0 and j > i:
+        t = t[i:j + 1]
+    try:
+        return json.loads(t)
+    except Exception:
+        return None
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "AnStudy/2.0"
 
@@ -1184,6 +1266,68 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             st["admins"] = acct.admins()
             return self._ok(**st)
 
+        if path == "/api/daily":
+            # 每日一题：GET 拿今天/指定日期的题（不含答案）
+            import datetime as _dt
+            date_str = (q.get("date") or "").strip()
+            if not date_str:
+                date_str = _dt.date.today().isoformat()
+            try:
+                _dt.date.fromisoformat(date_str)
+            except ValueError:
+                return self._err("日期格式不对（要 YYYY-MM-DD）", 400)
+
+            g = db_mod.daily_get(date_str)
+            if not g:
+                # 没有就现生成：先试 AI，失败用内置题库
+                built = db_mod.daily_pick_builtin(date_str)
+                gen = None
+                cfg = ai.load_config()
+                if cfg.get("enabled") and ai.is_configured(None):
+                    try:
+                        gen = _daily_generate(date_str)
+                    except Exception:
+                        traceback.print_exc()
+                        gen = None
+                src = gen or built
+                if src:
+                    db_mod.daily_put(
+                        date_str, src["title"], src["body"], src["options"],
+                        src["answer"], src.get("explain", ""),
+                        src.get("difficulty", "medium"),
+                        "ai" if gen else "builtin")
+                    g = db_mod.daily_get(date_str)
+            if not g:
+                return self._err("今天还没有题目", 404)
+
+            u = self._user()
+            mine = db_mod.daily_my(date_str, u["id"]) if u else None
+            # 答过了就把答案和解释一起给，方便回看
+            if mine:
+                full = db_mod.daily_answer(date_str, u["id"], u["name"],
+                                            mine["choice"])[1]
+                g["answer"] = full.get("answer")
+                g["explain"] = full.get("explain")
+            g["mine"] = mine
+            g["streak"] = db_mod.daily_streak(u["id"]) if u else 0
+            return self._ok(**g)
+
+        if path == "/api/daily/board":
+            import datetime as _dt
+            date_str = (q.get("date") or "").strip() or _dt.date.today().isoformat()
+            return self._ok(**db_mod.daily_board(date_str))
+
+        if path == "/api/graph":
+            # 关联图谱：帖子 / 标签 / 作者 / 分类 的网状结构。
+            # 阈值可以由前端调，方便「只看热门」和「全看」之间切换。
+            try:
+                min_tag = int(q.get("minTag", 1) or 1)
+                min_author = int(q.get("minAuthor", 2) or 2)
+            except (TypeError, ValueError):
+                min_tag, min_author = 1, 2
+            return self._ok(**db_mod.graph_data(
+                min_tag=max(1, min_tag), min_author=max(1, min_author)))
+
         if path == "/api/posts":
             page = fm.list_posts(
                 q=q.get("q", ""), category=q.get("category", ""), tag=q.get("tag", ""),
@@ -1252,6 +1396,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: POST
     def _api_post(self, path, body, q):
+        if path == "/api/daily/answer":
+            u = self._need_user()
+            if not u:
+                return None
+            date_str = (body.get("date") or "").strip()
+            if not date_str:
+                import datetime as _dt
+                date_str = _dt.date.today().isoformat()
+            ok, res = db_mod.daily_answer(date_str, u["id"], u["name"],
+                                          body.get("choice"))
+            if not ok:
+                return self._err(str(res), 400)
+            if res.get("correct") and not res.get("already"):
+                try:
+                    db_mod.add_points(u["id"], 10, "每日一题答对")
+                except Exception:
+                    traceback.print_exc()
+                res["points"] = 10
+            res["streak"] = db_mod.daily_streak(u["id"])
+            return self._ok(**res)
+
         if path == "/api/auth/register":
             res = acct.register(body.get("name", ""), body.get("password", ""),
                                 body.get("email", ""), body.get("phone", ""),
@@ -2394,6 +2559,77 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not ok:
                 return self._err(str(res) or "润色失败", 502)
             return self._ok(**res)
+
+        if path == "/api/ai/code":
+            # AI 结对编程：补全 (complete) / 审查 (review) / 解释 (explain)
+            u = self._need_user()
+            if not u:
+                return None
+            if not ai.load_config().get("enabled") or not ai.is_configured(self._ai_provider(u)):
+                return self._err("AI 功能未启用", 503)
+            mode = (body.get("mode") or "complete").strip().lower()
+            code = body.get("code") or ""
+            lang = (body.get("lang") or "").strip()[:20]
+            if not code.strip():
+                return self._err("代码是空的", 400)
+            if len(code) > 20000:
+                return self._err("代码太长了（上限 20000 字符）", 400)
+            limited, wait = ai.rate_limited_tool(u["id"], "code")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+
+            LANG_HINT = ""
+            if lang:
+                LANG_HINT = "代码语言是 %s。\n" % lang
+
+            PROMPTS = {
+                "complete": (
+                    "你是一个结对编程助手。用户写了一半的代码，你要把它补完。\n"
+                    + LANG_HINT +
+                    "要求：\n"
+                    "1. 只输出**需要追加的代码**，不要重复用户已经写好的部分\n"
+                    "2. 不要用 ``` 包裹，不要任何解释文字\n"
+                    "3. 保持用户的缩进风格和命名风格\n"
+                    "4. 如果代码已经完整，输出一个空行并在下面写一句 // 已完成\n"
+                ),
+                "review": (
+                    "你是一个严格的代码审查者。找出这段代码里的问题。\n"
+                    + LANG_HINT +
+                    "按这个格式回答，简洁，不要客套：\n"
+                    "**问题**\n- 每条一行，说清楚哪里有问题、为什么\n\n"
+                    "**建议**\n- 每条一行，给出改法\n\n"
+                    "只挑真问题：逻辑错误、边界条件、资源泄漏、安全问题、"
+                    "明显的性能问题。风格偏好不算问题。\n"
+                ),
+                "explain": (
+                    "逐段解释这段代码在做什么。\n" + LANG_HINT +
+                    "用中文，先说整体在干什么（一两句），再按执行顺序讲关键步骤。\n"
+                    "遇到不直观的写法要指出为什么这么写。\n"
+                ),
+            }
+            prompt = PROMPTS.get(mode)
+            if not prompt:
+                return self._err("不认识的模式：%s" % mode, 400)
+
+            user_msg = "```%s\n%s\n```" % (lang or "", code)
+            try:
+                # ask() 返回三元组 (ok, text, meta)
+                ok, res, _meta = ai.ask(prompt, user_msg,
+                                        api_key=None,
+                                        max_tokens=1200 if mode != "review" else 900,
+                                        )
+            except Exception:
+                traceback.print_exc()
+                return self._err("AI 调用出错", 502)
+            if not ok:
+                return self._err(str(res) or "AI 调用失败", 502)
+            out = res if isinstance(res, str) else str(res)
+            # 补全模式：如果模型还是包了代码块，拆掉
+            if mode == "complete":
+                m2 = re.match(r"^\s*```[a-zA-Z0-9+#-]*\n([\s\S]*?)\n?```\s*$", out)
+                if m2:
+                    out = m2.group(1)
+            return self._ok(mode=mode, text=out.strip("\n"), lang=lang)
 
         if path == "/api/ai/translate":
             u = self._need_user()

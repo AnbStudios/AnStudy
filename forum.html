@@ -830,6 +830,182 @@
   .chip.chip-art.on { background: linear-gradient(180deg,#e0a24a,#c9802a); border-color: #c9802a; }
 
   /* 分类分组：通用 / 理科 / 文科 各一行 */
+  /* ---- 每日一题 ---- */
+  .daily-banner {
+    margin-bottom: 14px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, rgba(91,141,239,.10), rgba(224,165,63,.10));
+    border: 1px solid rgba(91,141,239,.22);
+  }
+  .daily-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .daily-tag {
+    font-size: 11.5px; font-weight: 600;
+    padding: 2px 9px; border-radius: 999px;
+    background: rgba(91,141,239,.16); color: #3f6ecb;
+  }
+  .daily-meta { font-size: 12px; color: var(--muted, #7b8798); }
+  .daily-body { margin-top: 10px; }
+  .daily-q { font-size: 14.5px; line-height: 1.7; margin-bottom: 10px; }
+  .daily-opts { display: flex; flex-direction: column; gap: 7px; }
+  .daily-opt {
+    display: flex; align-items: flex-start; gap: 9px;
+    padding: 9px 13px; border-radius: 11px;
+    background: rgba(255,255,255,.62);
+    border: 1px solid rgba(140,160,190,.24);
+    cursor: pointer; font-size: 13.5px; line-height: 1.55;
+    transition: background .15s, border-color .15s;
+  }
+  .daily-opt:hover { background: rgba(255,255,255,.86); border-color: rgba(91,141,239,.4); }
+  .daily-opt.right { background: rgba(63,168,138,.16); border-color: rgba(63,168,138,.48); }
+  .daily-opt.wrong { background: rgba(224,92,92,.14); border-color: rgba(224,92,92,.46); }
+  .daily-opt.dead { cursor: default; opacity: .72; }
+  .daily-opt i {
+    flex: 0 0 auto; width: 20px; height: 20px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(91,141,239,.14); color: #3f6ecb;
+    font-size: 11.5px; font-style: normal; font-weight: 600;
+  }
+  .daily-result {
+    margin-top: 11px; padding: 11px 13px; border-radius: 11px;
+    background: rgba(255,255,255,.66); font-size: 13px; line-height: 1.72;
+  }
+  .daily-result b { display: block; margin-bottom: 4px; }
+  .daily-explain {
+    margin-top: 5px;
+    white-space: pre-line;      /* 保留 AI 返回的换行，否则解析挤成一坨 */
+  }
+  .daily-board {
+    margin-top: 9px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(140,160,190,.22);
+    font-size: 12.5px; color: var(--muted, #7b8798);
+  }
+  /* 用 inline-block 而不是 flex：flex 会把 span 里的文本节点
+     当成独立 flex item，「今天 / 1 / 人作答」就被拆成三行了。
+     inline-block 里文本会正常排版。 */
+  .daily-board span { display: inline-block; margin-right: 16px; white-space: nowrap; }
+
+  /* ---- AI 结对编程 ---- */
+  .code-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    min-height: 0;
+  }
+  .code-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--glass-bg, rgba(255,255,255,.56));
+    border: 1px solid var(--line, rgba(140,160,190,.28));
+  }
+  .code-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 14px;
+    font-size: 12.5px; color: var(--muted, #7b8798);
+    border-bottom: 1px solid var(--line, rgba(140,160,190,.2));
+  }
+  .code-tip { font-size: 11.5px; opacity: .8; }
+  .code-editor {
+    display: flex;
+    height: calc(100vh - 380px);
+    min-height: 300px;
+    background: rgba(28,32,40,.96);
+  }
+  .code-gutter {
+    padding: 12px 8px 12px 12px;
+    text-align: right;
+    font: 13px/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: rgba(255,255,255,.28);
+    background: rgba(0,0,0,.18);
+    user-select: none;
+    overflow: hidden;
+    white-space: pre;
+  }
+  #codeInput {
+    flex: 1;
+    padding: 12px 14px;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: #dfe6f0;
+    font: 13px/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    tab-size: 4;
+  }
+  #codeInput::placeholder { color: rgba(255,255,255,.28); }
+  .code-out {
+    height: calc(100vh - 380px);
+    min-height: 300px;
+    padding: 14px 16px;
+    overflow: auto;
+    font-size: 13.5px;
+    line-height: 1.72;
+  }
+  .code-out pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(28,32,40,.9);
+    color: #dfe6f0;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow: auto;
+  }
+  .code-actions {
+    display: flex; gap: 10px; align-items: center;
+    margin-top: 14px; flex-wrap: wrap;
+  }
+  @media (max-width: 860px) {
+    .code-grid { grid-template-columns: 1fr; }
+    .code-editor, .code-out { height: 46vh; }
+  }
+
+  /* ---- 关联图谱 ---- */
+  .graph-wrap {
+    position: relative;
+    height: calc(100vh - 260px);
+    min-height: 420px;
+    border-radius: 18px;
+    overflow: hidden;
+    background: var(--glass-bg, rgba(255,255,255,.5));
+    border: 1px solid var(--line, rgba(140,160,190,.28));
+  }
+  #graphCanvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #graphCanvas.dragging { cursor: grabbing; }
+  .graph-hint {
+    position: absolute; left: 14px; bottom: 12px;
+    font-size: 12px; color: var(--muted, #7b8798);
+    background: var(--glass-bg, rgba(255,255,255,.72));
+    padding: 5px 10px; border-radius: 10px; pointer-events: none;
+  }
+  .graph-legend {
+    display: flex; gap: 14px; flex-wrap: wrap;
+    font-size: 12.5px; color: var(--muted, #7b8798);
+    margin-bottom: 10px;
+  }
+  .graph-legend i {
+    display: inline-block; width: 9px; height: 9px;
+    border-radius: 50%; margin-right: 5px; vertical-align: middle;
+  }
+  .graph-detail {
+    position: absolute; right: 14px; top: 14px;
+    width: 260px; padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--glass-bg, rgba(255,255,255,.88));
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--line, rgba(140,160,190,.28));
+    font-size: 13px; line-height: 1.65;
+  }
+  .graph-detail b { display: block; margin-bottom: 6px; font-size: 14px; }
+  .graph-detail .g-kind { color: var(--muted, #7b8798); font-size: 12px; }
+  @media (max-width: 620px) {
+    .graph-wrap { height: 62vh; }
+    .graph-detail { width: auto; left: 14px; right: 14px; top: auto; bottom: 56px; }
+  }
+
   #catChips { display: flex; flex-direction: column; gap: 7px; margin-bottom: 16px; }
   #catChips .chips-toggle { display: none; align-self: flex-start; margin-top: 2px; }
   /* 手机折叠态：隐藏未选中的分组，只留组名和当前分类 */
@@ -3905,6 +4081,21 @@
   <section class="view" id="view-list">
     <div class="grid-main">
       <div>
+        <div class="daily-banner" id="dailyBanner" hidden>
+          <div class="daily-head">
+            <span class="daily-tag">每日一题</span>
+            <b id="dailyTitle"></b>
+            <span class="daily-meta" id="dailyMeta"></span>
+            <div style="flex:1"></div>
+            <button class="btn btn-sm btn-ghost" id="dailyToggle">收起</button>
+          </div>
+          <div class="daily-body" id="dailyBody">
+            <div class="daily-q" id="dailyQ"></div>
+            <div class="daily-opts" id="dailyOpts"></div>
+            <div class="daily-result" id="dailyResult" hidden></div>
+          </div>
+        </div>
+
         <div class="toolbar">
           <div class="searchwrap">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
@@ -3915,6 +4106,8 @@
             <button data-sort="new">最新</button>
             <button data-sort="hot">最热</button>
           </div>
+          <button class="btn btn-ghost" id="btnOpenGraph" title="把帖子、标签、作者画成一张网">图谱</button>
+          <button class="btn btn-ghost" id="btnOpenCode" title="AI 帮你补全、审查代码">结对</button>
           <button class="btn btn-primary" id="btnCompose">＋ 发帖</button>
         </div>
         <div class="chips" id="catChips"></div>
@@ -4513,6 +4706,82 @@ vague | adj. 模糊的"></textarea>
         <button class="btn btn-sm btn-ghost" id="btnMemBulkCancel">取消</button>
       </div>
       <div class="msg" id="memBulkMsg"></div>
+    </div>
+  </section>
+
+  <!-- 关联图谱 -->
+  <section class="view" id="view-graph">
+    <div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-sm" id="btnGraphBack">← 返回</button>
+      <b style="margin-left:4px">关联图谱</b>
+      <div style="flex:1"></div>
+      <select class="input input-sm" id="graphFilter" style="width:auto;padding:6px 10px">
+        <option value="all">全部</option>
+        <option value="tag">只看标签</option>
+        <option value="post">只看帖子</option>
+      </select>
+    </div>
+
+    <div class="graph-legend" id="graphLegend"></div>
+
+    <div class="graph-wrap">
+      <canvas id="graphCanvas"></canvas>
+      <div class="graph-hint" id="graphHint">点节点看详情，拖动可以推开周围的点</div>
+      <div class="graph-detail glass" id="graphDetail" hidden></div>
+    </div>
+  </section>
+
+  <!-- AI 结对编程 -->
+  <section class="view" id="view-code">
+    <div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-sm" id="btnCodeBack">← 返回</button>
+      <b style="margin-left:4px">AI 结对编程</b>
+      <div style="flex:1"></div>
+      <select class="input input-sm" id="codeLang" style="width:auto;padding:6px 10px">
+        <option value="python">Python</option>
+        <option value="javascript">JavaScript</option>
+        <option value="java">Java</option>
+        <option value="c">C</option>
+        <option value="cpp">C++</option>
+        <option value="go">Go</option>
+        <option value="rust">Rust</option>
+        <option value="sql">SQL</option>
+      </select>
+    </div>
+
+    <div class="code-grid">
+      <div class="code-pane">
+        <div class="code-head">
+          <span>编辑器</span>
+          <div style="flex:1"></div>
+          <span class="code-tip">Tab 缩进 · Ctrl+Enter 执行</span>
+        </div>
+        <div class="code-editor">
+          <div class="code-gutter" id="codeGutter">1</div>
+          <textarea id="codeInput" spellcheck="false" wrap="off"
+            placeholder="在这里写代码，或者贴一段进来。&#10;&#10;写完点下面三个按钮之一：&#10;  补全 —— AI 接着往下写&#10;  审查 —— 找出逻辑错误和隐患&#10;  解释 —— 讲清楚这段在干什么"></textarea>
+        </div>
+      </div>
+
+      <div class="code-pane">
+        <div class="code-head">
+          <span id="codeOutHead">结果</span>
+          <div style="flex:1"></div>
+          <button class="btn btn-sm btn-ghost" id="btnCodeApply" hidden>接到代码后面</button>
+          <button class="btn btn-sm btn-ghost" id="btnCodeCopy" hidden>复制</button>
+        </div>
+        <div class="code-out" id="codeOutput">
+          <div class="empty">还没有结果。左边写代码，下面点一个按钮。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="code-actions">
+      <button class="btn btn-primary" id="btnCodeComplete">补全</button>
+      <button class="btn" id="btnCodeReview">审查</button>
+      <button class="btn" id="btnCodeExplain">解释</button>
+      <div style="flex:1"></div>
+      <button class="btn btn-sm btn-ghost" id="btnCodeClear">清空</button>
     </div>
   </section>
 
@@ -5367,7 +5636,7 @@ vague | adj. 模糊的"></textarea>
   function show(v) {
     ['auth', 'forgot', 'list', 'post', 'compose', 'keygate', 'admin', 'tutor',
      'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks',
-     'shop', 'memory'].forEach(k => {
+     'shop', 'memory', 'graph', 'code'].forEach(k => {
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
@@ -10286,6 +10555,60 @@ vague | adj. 模糊的"></textarea>
     // 积分商店
     on('btnShopBack', () => show('list'));
     on('btnOpenShop', () => openShop());
+on('btnOpenGraph', () => openGraph());
+on('btnOpenCode', () => openCode());
+on('dailyToggle', () => {
+  dailyState.collapsed = !dailyState.collapsed;
+  var b = $('dailyBody');
+  if (b) b.hidden = dailyState.collapsed;
+  var t = $('dailyToggle');
+  if (t) t.textContent = dailyState.collapsed ? '展开' : '收起';
+});
+on('btnCodeBack', () => show('list'));
+on('btnCodeComplete', () => runCodeAI('complete'));
+on('btnCodeReview', () => runCodeAI('review'));
+on('btnCodeExplain', () => runCodeAI('explain'));
+on('btnCodeApply', () => applyCodeResult());
+on('btnCodeClear', () => {
+  var ta = $('codeInput');
+  if (ta) ta.value = '';
+  var g = $('codeGutter');
+  if (g) g.textContent = '1';
+  var o = $('codeOutput');
+  if (o) o.innerHTML = '<div class="empty">还没有结果。左边写代码，下面点一个按钮。</div>';
+  var h = $('codeOutHead');
+  if (h) h.textContent = '结果';
+  var a = $('btnCodeApply');
+  if (a) a.hidden = true;
+  var c = $('btnCodeCopy');
+  if (c) c.hidden = true;
+  codeState.lastText = '';
+});
+on('btnCodeCopy', async () => {
+  if (!codeState.lastText) return;
+  try {
+    await navigator.clipboard.writeText(codeState.lastText);
+    toast('已复制');
+  } catch (e) {
+    toast('复制失败，手动选吧');
+  }
+});
+on('btnGraphBack', () => show('list'));
+on('graphFilter', () => {
+  var v = ($('graphFilter') || {}).value || 'all';
+  var st = graphState;
+  if (!st.raw) return;
+  var ns = st.raw.nodes.filter(function (n) {
+    if (v === 'all') return true;
+    if (v === 'tag') return n.type === 'tag';
+    if (v === 'post') return n.type === 'post';
+    return true;
+  });
+  var keep = {};
+  ns.forEach(function (n) { keep[n.id] = 1; });
+  var es = st.raw.edges.filter(function (e) { return keep[e.source] && keep[e.target]; });
+  buildGraph(ns, es);
+});
 
     // 错题本刷新
     on('btnFcRefresh', () => { refreshFlashUI(); toast('已刷新'); });
@@ -10665,7 +10988,576 @@ vague | adj. 模糊的"></textarea>
 
   let shopState = { items: [], balance: 0, owned: {} };
 
-  async function openShop() {
+  
+/* ================================================================ 关联图谱
+ *
+ * 把帖子、标签、作者、分类画成力导向图。
+ * 布局算法自己写（斥力 O(n^2) + 弹簧 + 阻尼），不引 D3 ——
+ * 项目里第三方库全是本地 vendored，为一个页面再塞 2MB 不划算。
+ */
+var graphState = { nodes: [], edges: [], raf: null, ticks: 0, ready: false };
+
+var GRAPH_COLORS = {
+  post: '#5b8def',
+  tag: '#e0a53f',
+  author: '#8f6fe0',
+  category: '#3fa88a'
+};
+var GRAPH_NAMES = {
+  post: '帖子', tag: '标签', author: '作者', category: '分类'
+};
+
+function graphCanvas() { return $('graphCanvas'); }
+
+function openGraph() {
+  show('graph');
+  if (!graphState.ready) loadGraph();
+}
+
+async function loadGraph() {
+  var cv = graphCanvas();
+  if (!cv) return;
+  var detail = $('graphDetail');
+  if (detail) detail.hidden = true;
+  try {
+    var d = await api('/api/graph');
+    if (!d || !d.ok) throw new Error((d && d.error) || '加载失败');
+    graphState.raw = { nodes: d.nodes || [], edges: d.edges || [] };
+    graphState.ready = true;
+    buildGraph(d.nodes || [], d.edges || []);
+    renderGraphLegend(d.stats || {});
+  } catch (e) {
+    var wrap = cv.parentNode;
+    if (wrap) wrap.innerHTML = '<div class="empty">图谱加载失败：' + escHtml(String(e.message || e)) + '</div>';
+  }
+}
+
+function renderGraphLegend(stats) {
+  var box = $('graphLegend');
+  if (!box) return;
+  var by = stats.byType || {};
+  var parts = [];
+  ['post', 'tag', 'author', 'category'].forEach(function (k) {
+    if (!by[k]) return;
+    parts.push('<span><i style="background:' + GRAPH_COLORS[k] + '"></i>' +
+      GRAPH_NAMES[k] + ' ' + by[k] + '</span>');
+  });
+  parts.push('<span style="margin-left:auto">共 ' + (stats.nodes || 0) + ' 个节点、' +
+    (stats.edges || 0) + ' 条关联</span>');
+  box.innerHTML = parts.join('');
+}
+
+/* ---- 布局 ---- */
+function buildGraph(rawNodes, rawEdges) {
+  var cv = graphCanvas();
+  if (!cv) return;
+  var dpr = window.devicePixelRatio || 1;
+  var rect = cv.getBoundingClientRect();
+  var W = Math.max(320, rect.width), H = Math.max(320, rect.height);
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  var ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  var idx = {};
+  var nodes = rawNodes.map(function (n, i) {
+    idx[n.id] = i;
+    // 初始位置按圆周散开，避免全部叠在原点
+    var a = (i / Math.max(1, rawNodes.length)) * Math.PI * 2;
+    var r = Math.min(W, H) * 0.32;
+    return {
+      id: n.id, label: n.label, type: n.type,
+      w: n.weight || 1,
+      x: W / 2 + Math.cos(a) * r + (Math.random() - 0.5) * 20,
+      y: H / 2 + Math.sin(a) * r + (Math.random() - 0.5) * 20,
+      vx: 0, vy: 0,
+      r: n.type === 'post' ? 7 + Math.min(6, n.weight) : 5 + Math.min(9, n.weight * 1.6)
+    };
+  });
+
+  var edges = [];
+  rawEdges.forEach(function (e) {
+    var a = idx[e.source], b = idx[e.target];
+    if (a === undefined || b === undefined) return;
+    edges.push({ a: a, b: b, w: e.weight || 1 });
+  });
+
+  graphState = { nodes: nodes, edges: edges, raf: null, ticks: 0, ready: true, W: W, H: H, ctx: ctx };
+
+  // 拖动
+  var drag = null;
+  cv.onpointerdown = function (ev) {
+    var p = graphPos(cv, ev);
+    var hit = graphHit(p.x, p.y);
+    if (hit >= 0) {
+      drag = hit;
+      cv.classList.add('dragging');
+      cv.setPointerCapture(ev.pointerId);
+      graphSelect(hit);
+    }
+  };
+  cv.onpointermove = function (ev) {
+    if (drag === null) return;
+    var p = graphPos(cv, ev);
+    var n = graphState.nodes[drag];
+    if (!n) return;
+    n.x = p.x; n.y = p.y; n.vx = 0; n.vy = 0;
+    graphState.ticks = 0;
+    graphLoop();
+  };
+  cv.onpointerup = function (ev) {
+    if (drag === null) return;
+    drag = null;
+    cv.classList.remove('dragging');
+    try { cv.releasePointerCapture(ev.pointerId); } catch (e) {}
+  };
+
+  graphLoop();
+}
+
+function graphPos(cv, ev) {
+  var r = cv.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+
+function graphHit(x, y) {
+  var ns = graphState.nodes;
+  for (var i = ns.length - 1; i >= 0; i--) {
+    var n = ns[i];
+    var dx = n.x - x, dy = n.y - y;
+    if (dx * dx + dy * dy <= (n.r + 6) * (n.r + 6)) return i;
+  }
+  return -1;
+}
+
+function graphSelect(i) {
+  var n = graphState.nodes[i];
+  var box = $('graphDetail');
+  if (!box || !n) return;
+  var kind = GRAPH_NAMES[n.type] || n.type;
+  var conn = [];
+  graphState.edges.forEach(function (e) {
+    if (e.a === i) conn.push(graphState.nodes[e.b]);
+    else if (e.b === i) conn.push(graphState.nodes[e.a]);
+  });
+  var list = conn.slice(0, 8).map(function (m) {
+    return '<div>· ' + escHtml(String(m.label).slice(0, 22)) + '</div>';
+  }).join('');
+  box.innerHTML = '<b>' + escHtml(String(n.label).slice(0, 40)) + '</b>' +
+    '<div class="g-kind">' + kind + ' · 关联 ' + conn.length + ' 个</div>' +
+    (list ? '<div style="margin-top:8px">' + list + '</div>' : '');
+  box.hidden = false;
+  if (n.type === 'post') {
+    box.onclick = function () { openPost(n.id.slice(2)); };
+    box.style.cursor = 'pointer';
+  } else if (n.type === 'tag') {
+    box.onclick = function () {
+      var si = $('searchInput');
+      if (si) si.value = n.label;
+      show('list');
+      // 搜索框是 input 事件驱动的，直接改值不会触发，手动等一下再刷
+      if (typeof loadList === 'function') loadList();
+    };
+    box.style.cursor = 'pointer';
+  } else {
+    box.onclick = null;
+    box.style.cursor = 'default';
+  }
+}
+
+function graphLoop() {
+  var st = graphState;
+  if (!st.ctx || st.ticks > 320) { graphPaint(); return; }
+  var ns = st.nodes, es = st.edges;
+  var W = st.W, H = st.H;
+
+  // 斥力
+  for (var i = 0; i < ns.length; i++) {
+    var a = ns[i];
+    for (var j = i + 1; j < ns.length; j++) {
+      var b = ns[j];
+      var dx = b.x - a.x, dy = b.y - a.y;
+      var d2 = dx * dx + dy * dy;
+      if (d2 < 1) d2 = 1;
+      if (d2 > 90000) continue;          // 太远就不算了
+      var f = 2200 / d2;
+      var d = Math.sqrt(d2);
+      var fx = (dx / d) * f, fy = (dy / d) * f;
+      a.vx -= fx; a.vy -= fy;
+      b.vx += fx; b.vy += fy;
+    }
+  }
+  // 弹簧
+  es.forEach(function (e) {
+    var a = ns[e.a], b = ns[e.b];
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    var target = 70 + 8 * Math.min(6, e.w);
+    var f = (d - target) * 0.012;
+    var fx = (dx / d) * f, fy = (dy / d) * f;
+    a.vx += fx; a.vy += fy;
+    b.vx -= fx; b.vy -= fy;
+  });
+  // 向心 + 积分
+  for (var k = 0; k < ns.length; k++) {
+    var n = ns[k];
+    n.vx += (W / 2 - n.x) * 0.0022;
+    n.vy += (H / 2 - n.y) * 0.0022;
+    n.vx *= 0.86; n.vy *= 0.86;
+    n.x += n.vx; n.y += n.vy;
+    var m = n.r + 4;
+    if (n.x < m) n.x = m;
+    if (n.x > W - m) n.x = W - m;
+    if (n.y < m) n.y = m;
+    if (n.y > H - m) n.y = H - m;
+  }
+
+  st.ticks++;
+  graphPaint();
+  st.raf = requestAnimationFrame(graphLoop);
+}
+
+function graphPaint() {
+  var st = graphState;
+  var ctx = st.ctx;
+  if (!ctx) return;
+  var W = st.W, H = st.H;
+  ctx.clearRect(0, 0, W, H);
+
+  // 边
+  ctx.lineWidth = 1;
+  st.edges.forEach(function (e) {
+    var a = st.nodes[e.a], b = st.nodes[e.b];
+    if (!a || !b) return;
+    ctx.strokeStyle = 'rgba(120,140,170,' + Math.min(0.5, 0.14 + e.w * 0.1) + ')';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  });
+
+  // 节点
+  st.nodes.forEach(function (n) {
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+    ctx.fillStyle = GRAPH_COLORS[n.type] || '#8a94a6';
+    ctx.fill();
+    if (n.type === 'post' || n.type === 'category' || n.r > 8) {
+      ctx.strokeStyle = 'rgba(255,255,255,.72)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    // 标签：只在节点够大或类型是标签/分类时画，否则糊成一片
+    var showLabel = n.type !== 'post' || n.r > 8;
+    if (showLabel) {
+      ctx.font = '11px system-ui,-apple-system,"Segoe UI",sans-serif';
+      ctx.fillStyle = 'rgba(52,64,84,.9)';
+      ctx.textAlign = 'center';
+      var t = String(n.label).replace(/^\[示例\]\s*/, '');
+      if (t.length > 14) t = t.slice(0, 14) + '…';
+      ctx.fillText(t, n.x, n.y + n.r + 12);
+    }
+  });
+}
+
+
+/* ================================================================ AI 结对编程
+ *
+ * 编辑器是 textarea + 行号，不是 CodeMirror：
+ * 这个页面的用途是「贴一段代码问 AI」，不是长时间写代码。
+ * textarea 自带中文输入法、撤销重做、系统级复制粘贴，够用且零依赖。
+ */
+var codeState = { busy: false, lastText: '', lastMode: '' };
+
+function openCode() {
+  show('code');
+  var ta = $('codeInput');
+  if (ta && !ta._wired) wireCodeEditor();
+}
+
+function wireCodeEditor() {
+  var ta = $('codeInput');
+  if (!ta) return;
+  ta._wired = true;
+
+  // 行号
+  function syncGutter() {
+    var g = $('codeGutter');
+    if (!g) return;
+    var n = (ta.value.match(/\n/g) || []).length + 1;
+    var out = [];
+    for (var i = 1; i <= n; i++) out.push(i);
+    g.textContent = out.join('\n');
+    g.scrollTop = ta.scrollTop;
+  }
+  ta.addEventListener('input', syncGutter);
+  ta.addEventListener('scroll', function () {
+    var g = $('codeGutter');
+    if (g) g.scrollTop = ta.scrollTop;
+  });
+
+  // Tab 缩进（不跳焦点）
+  ta.addEventListener('keydown', function (e) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var st = ta.selectionStart, en = ta.selectionEnd;
+      var v = ta.value;
+      if (e.shiftKey) {
+        // 反缩进
+        var lineStart = v.lastIndexOf('\n', st - 1) + 1;
+        if (v.substr(lineStart, 4) === '    ') {
+          ta.value = v.slice(0, lineStart) + v.slice(lineStart + 4);
+          ta.selectionStart = ta.selectionEnd = Math.max(lineStart, st - 4);
+        }
+      } else {
+        ta.value = v.slice(0, st) + '    ' + v.slice(en);
+        ta.selectionStart = ta.selectionEnd = st + 4;
+      }
+      syncGutter();
+      return;
+    }
+    // Ctrl/Cmd + Enter 执行补全
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      runCodeAI('complete');
+    }
+  });
+
+  syncGutter();
+  ta.focus();
+}
+
+async function runCodeAI(mode) {
+  if (codeState.busy) return;
+  var ta = $('codeInput');
+  var out = $('codeOutput');
+  if (!ta || !out) return;
+  var code = ta.value;
+  if (!code.trim()) {
+    out.innerHTML = '<div class="empty">先在左边写点代码。</div>';
+    return;
+  }
+  var langEl = $('codeLang');
+  var lang = langEl ? langEl.value : '';
+
+  codeState.busy = true;
+  var head = $('codeOutHead');
+  var label = { complete: '补全', review: '审查', explain: '解释' }[mode] || mode;
+  if (head) head.textContent = label + '中…';
+  out.innerHTML = '<div class="empty">AI 正在看你的代码…</div>';
+  setCodeButtons(true);
+
+  try {
+    var d = await api('/api/ai/code', {
+      method: 'POST',
+      body: { mode: mode, code: code, lang: lang }
+    });
+    if (!d || !d.ok) throw new Error((d && d.error) || '调用失败');
+    codeState.lastText = d.text || '';
+    codeState.lastMode = mode;
+    renderCodeResult(mode, d.text || '', lang);
+    if (head) head.textContent = label + '结果';
+  } catch (e) {
+    out.innerHTML = '<div class="empty">' + escHtml(String(e.message || e)) + '</div>';
+    if (head) head.textContent = '结果';
+  } finally {
+    codeState.busy = false;
+    setCodeButtons(false);
+  }
+}
+
+function setCodeButtons(dis) {
+  ['btnCodeComplete', 'btnCodeReview', 'btnCodeExplain'].forEach(function (id) {
+    var b = $(id);
+    if (b) b.disabled = dis;
+  });
+}
+
+function renderCodeResult(mode, text, lang) {
+  var out = $('codeOutput');
+  if (!out) return;
+  var applyBtn = $('btnCodeApply');
+  var copyBtn = $('btnCodeCopy');
+
+  if (mode === 'complete') {
+    // 补全结果当代码渲染，方便直接看
+    out.innerHTML = '<pre><code>' + escHtml(text || '（没有需要补的）') + '</code></pre>';
+    if (applyBtn) applyBtn.hidden = !text;
+    if (copyBtn) copyBtn.hidden = !text;
+  } else {
+    // 审查 / 解释走 Markdown 渲染（有列表和加粗）
+    out.innerHTML = '<div class="md-body">' + renderMarkdown(text || '') + '</div>';
+    if (applyBtn) applyBtn.hidden = true;
+    if (copyBtn) copyBtn.hidden = false;
+  }
+}
+
+function applyCodeResult() {
+  var ta = $('codeInput');
+  if (!ta || !codeState.lastText) return;
+  var v = ta.value;
+  if (v && !/\n$/.test(v)) v += '\n';
+  ta.value = v + codeState.lastText;
+  var g = $('codeGutter');
+  if (g) {
+    var n = (ta.value.match(/\n/g) || []).length + 1;
+    var out = [];
+    for (var i = 1; i <= n; i++) out.push(i);
+    g.textContent = out.join('\n');
+  }
+  ta.scrollTop = ta.scrollHeight;
+  toast('已接到代码后面');
+}
+
+
+/* ================================================================ 每日一题
+ *
+ * 横幅放在首页列表上方。答案判定在服务端 —— 前端拿不到答案字段，
+ * 所以这里不需要（也无法）自己判对错。
+ */
+var dailyState = { data: null, collapsed: false, busy: false };
+
+async function loadDaily() {
+  var box = $('dailyBanner');
+  if (!box) return;
+  try {
+    var d = await api('/api/daily');
+    if (!d || !d.ok) throw new Error((d && d.error) || '');
+    dailyState.data = d;
+    renderDaily();
+    box.hidden = false;
+  } catch (e) {
+    // 没登录 / 后端异常时静默隐藏，别打断首页
+    box.hidden = true;
+  }
+}
+
+function renderDaily() {
+  var d = dailyState.data;
+  if (!d) return;
+  var t = $('dailyTitle');
+  var meta = $('dailyMeta');
+  var q = $('dailyQ');
+  var opts = $('dailyOpts');
+  var res = $('dailyResult');
+  var body = $('dailyBody');
+  var toggle = $('dailyToggle');
+  if (!t || !q || !opts || !res) return;
+
+  t.textContent = d.title || '今天的题';
+  var bits = [];
+  if (d.difficulty) {
+    bits.push({ easy: '简单', medium: '中等', hard: '较难' }[d.difficulty] || d.difficulty);
+  }
+  if (d.source === 'ai') bits.push('AI 出题');
+  if (d.streak > 0) bits.push('连对 ' + d.streak + ' 天');
+  if (meta) meta.textContent = bits.join(' · ');
+
+  q.textContent = d.body || '';
+
+  var mine = d.mine;
+  var answered = !!(mine && typeof mine.choice === 'number');
+  // 答过了服务端会把 answer / explain 一起下发
+  var right = (typeof d.answer === 'number') ? d.answer : -1;
+
+  opts.innerHTML = '';
+  (d.options || []).forEach(function (text, i) {
+    var el = document.createElement('div');
+    el.className = 'daily-opt';
+    var letter = String.fromCharCode(65 + i);
+    el.innerHTML = '<i>' + letter + '</i><span></span>';
+    // AI 和内置题库都可能返回 "A. 氢 (H)" 这种自带字母的文本，
+    // 再配上左边的角标就变成 "A  A. 氢"。这里把前缀剥掉。
+    var plain = String(text).replace(/^\s*[A-Da-d]\s*[.、:：)]\s*/, '');
+    el.querySelector('span').textContent = plain;
+    if (answered) {
+      el.classList.add('dead');
+      if (i === right) el.classList.add('right');
+      else if (i === mine.choice) el.classList.add('wrong');
+    } else {
+      el.onclick = function () { submitDaily(i); };
+    }
+    opts.appendChild(el);
+  });
+
+  if (answered) {
+    var okLine = mine.correct
+      ? '<b style="color:#2f8f74">答对了</b>'
+      : '<b style="color:#c45555">答错了，正确答案是 ' +
+        String.fromCharCode(65 + (right >= 0 ? right : 0)) + '</b>';
+    // 解析是多行的，escHtml 之后换行还在，交给 white-space: pre-line 渲染
+    var exp = String(d.explain || '（这道题没有解析）');
+    res.innerHTML = okLine +
+      '<div class="daily-explain">' + escHtml(exp) + '</div>' +
+      '<div class="daily-board" id="dailyBoardRow">正在加载榜单…</div>';
+    res.hidden = false;
+    loadDailyBoard();
+  } else {
+    res.hidden = true;
+    res.innerHTML = '';
+  }
+
+  if (body) body.hidden = dailyState.collapsed;
+  if (toggle) toggle.textContent = dailyState.collapsed ? '展开' : '收起';
+}
+
+async function submitDaily(choice) {
+  var d = dailyState.data;
+  if (!d || dailyState.busy) return;
+  dailyState.busy = true;
+  var opts = $('dailyOpts');
+  if (opts) {
+    Array.prototype.forEach.call(opts.children, function (el) {
+      el.classList.add('dead');
+      el.onclick = null;
+    });
+  }
+  try {
+    var r = await api('/api/daily/answer', {
+      method: 'POST',
+      body: { date: d.date, choice: choice }
+    });
+    if (!r || !r.ok) throw new Error((r && r.error) || '提交失败');
+    // 用服务端返回的完整信息重画（含答案和解析）
+    d.mine = { choice: choice, correct: !!r.correct };
+    d.answer = r.answer;
+    d.explain = r.explain;
+    d.streak = r.streak;
+    renderDaily();
+    if (r.correct) {
+      toast('答对了' + (r.points ? '，+' + r.points + ' 积分' : ''));
+    } else {
+      toast('答错了，看看解析');
+    }
+  } catch (e) {
+    toast(String(e.message || e));
+    renderDaily();
+  } finally {
+    dailyState.busy = false;
+  }
+}
+
+async function loadDailyBoard() {
+  var d = dailyState.data;
+  var row = $('dailyBoardRow');
+  if (!d || !row) return;
+  try {
+    var b = await api('/api/daily/board?date=' + encodeURIComponent(d.date));
+    if (!b || !b.ok) throw new Error('');
+    var parts = ['<span>今天 <b>' + (b.total || 0) + '</b> 人作答</span>',
+                 '<span>答对 <b>' + (b.correct || 0) + '</b> 人</span>'];
+    if ((b.correct || 0) > 0) {
+      var names = (b.list || []).filter(function (x) { return x.correct; })
+        .slice(0, 5).map(function (x) { return x.name; });
+      if (names.length) parts.push('<span>最先答对：' + escHtml(names.join('、')) + '</span>');
+    }
+    row.innerHTML = parts.join('');
+  } catch (e) {
+    row.textContent = '';
+  }
+}
+
+async function openShop() {
     if (!state.me) { toast('请先登录', true); show('auth'); return; }
     show('shop');
     await loadShop();
@@ -11335,6 +12227,8 @@ vague | adj. 模糊的"></textarea>
     const mePromise = state.token ? api('/api/auth/me') : Promise.resolve(null);
     loadStats();
     loadList();
+    // 每日一题横幅（没登录时它会自己隐藏）
+    loadDaily();
 
     // 先按本地状态把界面显示出来，别让用户盯着空白
     show(state.me ? 'list' : (state.token ? 'list' : 'auth'));

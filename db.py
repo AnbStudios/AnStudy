@@ -16,6 +16,7 @@ json 方案每次写都要整份重新序列化 + 落盘。帖子到几千条时
 重写整个 replies.json（MB 级），并发写入还会互相覆盖。SQLite 单条 INSERT
 是常数级的，而且自带事务和索引。
 """
+import hashlib
 import json
 import os
 import re
@@ -2857,3 +2858,445 @@ def cancel_task(taskId, uid):
     conn.execute("UPDATE tasks SET status='cancelled', updatedAt=? WHERE id=?",
                  (int(time.time()), taskId))
     return True, "已取消"
+
+
+# ================================================================ 关联图谱
+#
+# 把 posts / 标签 / 作者 变成节点-边结构，供前端画网状图。
+#
+# 取舍：节点太多就是一团毛线，看不清也没信息量。所以
+#   - 标签默认全收（min_tag=1）。原本设 2，但 14 篇示例帖里 35 个标签
+#     只有 1 个重复，图退化成一个作者连所有帖子的星形，没有信息量。
+#   - 作者只在写了 >= min_author 篇时出现（1 篇是孤点）
+#   - 边按权重截断
+def graph_data(min_tag=1, min_author=2, max_nodes=120, max_edges=260):
+    """
+    返回 {"nodes": [...], "edges": [...], "stats": {...}}
+
+    节点字段：id / label / type(post|tag|author|category) / weight
+    边字段：  source / target / weight
+    """
+    init()
+    conn = _connect()
+
+    # ---- 收集帖子，顺便统计标签和作者
+    rows = conn.execute(
+        "SELECT id, title, uid, name, category, tags FROM posts"
+    ).fetchall()
+
+    tag_count = {}
+    author_count = {}
+    for r in rows:
+        for t in _loads(r["tags"], []):
+            if t:
+                tag_count[t] = tag_count.get(t, 0) + 1
+        if r["name"]:
+            author_count[r["name"]] = author_count.get(r["name"], 0) + 1
+
+    keep_tags = {t for t, n in tag_count.items() if n >= min_tag}
+    keep_authors = {a for a, n in author_count.items() if n >= min_author}
+
+    # ---- 节点
+    nodes = []
+    seen = set()
+
+    def add_node(nid, label, ntype, weight):
+        if nid in seen:
+            return False
+        seen.add(nid)
+        nodes.append({
+            "id": nid, "label": label, "type": ntype,
+            "weight": int(weight),
+        })
+        return True
+
+    # 帖子节点：按标签数加权（标签多的帖子是枢纽）
+    for r in rows:
+        tags = [t for t in _loads(r["tags"], []) if t in keep_tags]
+        add_node("p:" + r["id"], r["title"], "post", 1 + len(tags))
+
+    # 标签节点
+    for t in keep_tags:
+        add_node("t:" + t, t, "tag", tag_count[t])
+
+    # 作者节点
+    for a in keep_authors:
+        add_node("a:" + a, a, "author", author_count[a])
+
+    # 分类节点：只在分类下有 >=2 篇时加，否则孤点
+    cat_count = {}
+    for r in rows:
+        cat_count[r["category"]] = cat_count.get(r["category"], 0) + 1
+    for c, n in cat_count.items():
+        if n >= 2 and c:
+            add_node("c:" + c, c, "category", n)
+
+    # ---- 边：帖子 <-> 标签，帖子 <-> 作者，标签 <-> 分类
+    edges = {}
+    def add_edge(a, b, w=1):
+        if a not in seen or b not in seen:
+            return
+        key = (a, b) if a < b else (b, a)
+        edges[key] = edges.get(key, 0) + w
+
+    for r in rows:
+        pid = "p:" + r["id"]
+        tags = [t for t in _loads(r["tags"], []) if t in keep_tags]
+        for t in tags:
+            add_edge(pid, "t:" + t)
+        if r["name"] in keep_authors:
+            add_edge(pid, "a:" + r["name"])
+        # 标签两两相连（同一个帖子里的标签算相关）
+        for i in range(len(tags)):
+            for j in range(i + 1, len(tags)):
+                add_edge("t:" + tags[i], "t:" + tags[j], 1)
+        if r["category"] and ("c:" + r["category"]) in seen:
+            for t in tags:
+                add_edge("t:" + t, "c:" + r["category"])
+
+    # ---- 截断：节点按权重降序取 top，边按权重降序取 top
+    nodes.sort(key=lambda n: -n["weight"])
+    if len(nodes) > max_nodes:
+        nodes = nodes[:max_nodes]
+        kept = {n["id"] for n in nodes}
+    else:
+        kept = seen
+
+    edge_list = [
+        {"source": a, "target": b, "weight": w}
+        for (a, b), w in edges.items()
+        if a in kept and b in kept
+    ]
+    edge_list.sort(key=lambda e: -e["weight"])
+    edge_list = edge_list[:max_edges]
+
+    # ---- 去掉孤立节点（没连任何边）
+    linked = set()
+    for e in edge_list:
+        linked.add(e["source"])
+        linked.add(e["target"])
+    nodes = [n for n in nodes if n["id"] in linked]
+
+    by_type = {}
+    for n in nodes:
+        by_type[n["type"]] = by_type.get(n["type"], 0) + 1
+
+    return {
+        "nodes": nodes,
+        "edges": edge_list,
+        "stats": {
+            "nodes": len(nodes),
+            "edges": len(edge_list),
+            "byType": by_type,
+            "posts": len(rows),
+            "tags": len(tag_count),
+            "tagsShown": len(keep_tags),
+        },
+    }
+
+
+# ================================================================ 每日一题
+#
+# 每天一道题，所有人同一道。设计取舍：
+#   - 题目按日期缓存，一天只生成一次（不然每人访问都调一次 AI）
+#   - 不依赖定时任务：第一个访问者触发生成并落库
+#   - answer 不下发前端，判定在服务端（否则 F12 直接看答案）
+#   - AI 不可用时用内置题库兜底，每日一题不会因为限额打不开
+
+DAILY_BUILTIN = [
+    {"title": "导数的定义",
+     "body": "f(x) = x² 在 x = 3 处的导数是多少？",
+     "options": ["3", "6", "9", "12"], "answer": 1,
+     "explain": "f'(x) = 2x，代入 x=3 得 6。用极限定义：(3+h)²-9 除以 h 化简得 6+h，h→0 得 6。",
+     "difficulty": "easy"},
+    {"title": "时间复杂度",
+     "body": "对 n 个元素做归并排序，时间复杂度是？",
+     "options": ["O(n)", "O(n log n)", "O(n²)", "O(log n)"], "answer": 1,
+     "explain": "每层合并代价 O(n)，共 log n 层，合计 O(n log n)。",
+     "difficulty": "easy"},
+    {"title": "英语时态",
+     "body": "选择正确的一项：By the time we arrived, the film ____.",
+     "options": ["has started", "had started", "starts", "was starting"],
+     "answer": 1,
+     "explain": "「我们到达」是过去时，电影开始发生在更早的过去，用过去完成时 had started。",
+     "difficulty": "medium"},
+    {"title": "向量运算",
+     "body": "向量 a=(1,2)、b=(3,4)，a·b 等于？",
+     "options": ["7", "10", "11", "14"], "answer": 2,
+     "explain": "点积 = 1×3 + 2×4 = 11。",
+     "difficulty": "easy"},
+    {"title": "化学平衡",
+     "body": "对于放热反应，升高温度会使平衡向哪个方向移动？",
+     "options": ["正反应方向", "逆反应方向", "不移动", "先正后逆"],
+     "answer": 1,
+     "explain": "勒夏特列原理：升高温度，平衡向吸热方向移动。放热反应的正向是放热，逆向是吸热，所以向逆反应方向移动。",
+     "difficulty": "medium"},
+    {"title": "Python 陷阱",
+     "body": "print([lambda: i for i in range(3)][0]()) 输出什么？",
+     "options": ["0", "1", "2", "报错"], "answer": 2,
+     "explain": "lambda 里的 i 是引用不是值，调用时 i 已经是 2。要得到 0 得写 lambda i=i: i。",
+     "difficulty": "medium"},
+    {"title": "牛顿定律",
+     "body": "物体做匀速直线运动时，它受到的合外力：",
+     "options": ["一定为零", "一定不为零", "方向与速度相同", "无法判断"],
+     "answer": 0,
+     "explain": "牛顿第一定律：合外力为零时物体保持静止或匀速直线运动。",
+     "difficulty": "easy"},
+    {"title": "逻辑推理",
+     "body": "所有 A 都是 B，有些 B 是 C。下列必然成立的是？",
+     "options": ["有些 A 是 C", "有些 C 是 A", "所有 A 都是 B", "所有 B 都是 A"],
+     "answer": 2,
+     "explain": "「所有 A 都是 B」是给定的前提，必然成立。A 与 C 的关系无法确定，可能完全不相交。",
+     "difficulty": "medium"},
+    {"title": "概率计算",
+     "body": "抛两枚均匀硬币，至少出现一次正面的概率是？",
+     "options": ["1/4", "1/2", "3/4", "2/3"], "answer": 2,
+     "explain": "反面概率 1/2 × 1/2 = 1/4，至少一次正面 = 1 - 1/4 = 3/4。",
+     "difficulty": "easy"},
+    {"title": "SQL 语义",
+     "body": "SELECT COUNT(*) 与 COUNT(column) 的区别，说法正确的是：",
+     "options": ["完全一样", "COUNT(*) 包含 NULL 行，COUNT(column) 不包含",
+                 "COUNT(column) 包含 NULL 行", "COUNT(*) 只能用于整表"],
+     "answer": 1,
+     "explain": "COUNT(*) 数行数；COUNT(col) 只数该列非 NULL 的行。这是 SQL 里最常见的坑之一。",
+     "difficulty": "medium"},
+    {"title": "英语短语",
+     "body": "The new policy will affect ____ all employees.",
+     "options": ["in", "on", "to", "不填"], "answer": 3,
+     "explain": "affect 是及物动词，直接跟宾语，不加介词。注意不要和 have an effect on 混淆。",
+     "difficulty": "medium"},
+    {"title": "几何直觉",
+     "body": "半径为 r 的圆，周长与面积分别是 2πr 和 πr²。若周长的数值等于面积的数值，r = ?",
+     "options": ["1", "2", "π", "2π"], "answer": 1,
+     "explain": "2πr = πr²，两边约去 πr（r≠0）得 2 = r。",
+     "difficulty": "easy"},
+    {"title": "数据结构",
+     "body": "需要支持「快速查找最小元素」和「重复插入」，最合适的是：",
+     "options": ["数组", "链表", "最小堆", "哈希表"], "answer": 2,
+     "explain": "最小堆的堆顶就是最小值，插入和取最小值都是 O(log n)。哈希表不支持有序访问。",
+     "difficulty": "medium"},
+    {"title": "文言实词",
+     "body": "「学而时习之，不亦说乎」中「说」的意思是：",
+     "options": ["说话", "劝说", "通「悦」，喜悦", "解释"],
+     "answer": 2,
+     "explain": "此处「说」通「悦」，读 yuè，意为喜悦。通假字在文言文里很常见。",
+     "difficulty": "easy"},
+    {"title": "化学计算",
+     "body": "18 g 水的物质的量是多少？（H 相对原子质量 1，O 为 16）",
+     "options": ["0.5 mol", "1 mol", "2 mol", "18 mol"], "answer": 1,
+     "explain": "水 H₂O 的摩尔质量 = 1×2 + 16 = 18 g/mol。18 g ÷ 18 g/mol = 1 mol。",
+     "difficulty": "easy"},
+    {"title": "位运算",
+     "body": "n & (n - 1) 这个操作的常见用途是：",
+     "options": ["求 n 的阶乘", "去掉二进制最低位的 1", "判断奇偶",
+                 "取 n 的相反数"],
+     "answer": 1,
+     "explain": "n-1 会把最低位的 1 变成 0、它右边的 0 全变 1，与 n 相与就恰好去掉那一位。常用于统计二进制里 1 的个数。",
+     "difficulty": "medium"},
+    {"title": "历史常识",
+     "body": "科举制度正式创立于哪一朝？",
+     "options": ["汉朝", "隋朝", "唐朝", "宋朝"], "answer": 1,
+     "explain": "隋朝开始用考试选拔官员（隋炀帝设进士科），到唐朝才完善，通常认为确立于隋。",
+     "difficulty": "medium"},
+    {"title": "经济学概念",
+     "body": "某商品需求价格弹性大于 1（富有弹性），降价会导致总收益：",
+     "options": ["上升", "下降", "不变", "先升后降"], "answer": 0,
+     "explain": "富有弹性时，降价带来的销量增长幅度大于价格下降幅度，总收益（价格×销量）上升。",
+     "difficulty": "hard"},
+    {"title": "英语语法",
+     "body": "____ hard he tried, he could not solve the problem.",
+     "options": ["However", "No matter", "Whatever", "Although"],
+     "answer": 0,
+     "explain": "However + 形容词/副词 + 主语 + 谓语，表示无论如何。No matter how 也可以，但 No matter 单独不行。",
+     "difficulty": "hard"},
+    {"title": "算法思维",
+     "body": "二分查找要求输入满足什么条件？",
+     "options": ["元素互不相同", "元素有序排列", "元素个数为偶数", "元素都是正数"],
+     "answer": 1,
+     "explain": "二分靠「中间元素与目标的大小关系」排除一半，这要求数据有序。元素可以重复。",
+     "difficulty": "easy"},
+]
+
+
+def _daily_tables(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS daily_challenges (
+        date TEXT PRIMARY KEY,
+        title TEXT, body TEXT, options TEXT, answer INTEGER,
+        explain TEXT, difficulty TEXT, source TEXT,
+        createdAt INTEGER
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS daily_answers (
+        id TEXT PRIMARY KEY,
+        date TEXT, uid TEXT, name TEXT, choice INTEGER,
+        correct INTEGER, createdAt INTEGER,
+        UNIQUE(date, uid)
+    )""")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_daily_score ON daily_answers(date, correct)")
+
+
+def daily_get(date_str):
+    """取某天的题（不含答案）。没有就返回 None。"""
+    init()
+    conn = _connect()
+    _daily_tables(conn)
+    row = conn.execute(
+        "SELECT * FROM daily_challenges WHERE date=?", (date_str,)).fetchone()
+    if not row:
+        return None
+    return {
+        "date": row["date"],
+        "title": row["title"],
+        "body": row["body"],
+        "options": _loads(row["options"], []),
+        "difficulty": row["difficulty"] or "medium",
+        "source": row["source"] or "builtin",
+        # 答案不在返回值里
+    }
+
+
+def daily_put(date_str, title, body, options, answer, explain,
+              difficulty="medium", source="builtin"):
+    """写入某天的题。已存在就不覆盖（保证同一天所有人题目一致）。"""
+    init()
+    conn = _connect()
+    _daily_tables(conn)
+    if conn.execute("SELECT 1 FROM daily_challenges WHERE date=?",
+                    (date_str,)).fetchone():
+        return False
+    with _write_lock:
+        conn.execute(
+            "INSERT OR IGNORE INTO daily_challenges "
+            "(date,title,body,options,answer,explain,difficulty,source,createdAt) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (date_str, title, body, json.dumps(options, ensure_ascii=False),
+             int(answer), explain or "", difficulty or "medium",
+             source or "builtin", int(time.time())))
+    return True
+
+
+def daily_answer(date_str, uid, name, choice):
+    """
+    提交答案。返回 (ok, result_dict_or_error)
+
+    result: {"correct": bool, "answer": int, "explain": str, "already": bool}
+    已经答过就返回原来那次的结果（幂等），并且 already=True。
+    """
+    init()
+    conn = _connect()
+    _daily_tables(conn)
+    row = conn.execute("SELECT * FROM daily_challenges WHERE date=?",
+                       (date_str,)).fetchone()
+    if not row:
+        return False, "今天还没有题目"
+    right = int(row["answer"])
+    detail = {"answer": right, "explain": row["explain"] or ""}
+
+    prev = conn.execute(
+        "SELECT * FROM daily_answers WHERE date=? AND uid=?",
+        (date_str, uid)).fetchone()
+    if prev:
+        detail["correct"] = bool(prev["correct"])
+        detail["already"] = True
+        detail["choice"] = int(prev["choice"])
+        return True, detail
+
+    try:
+        choice = int(choice)
+    except (TypeError, ValueError):
+        return False, "选项无效"
+    opts = _loads(row["options"], [])
+    if choice < 0 or choice >= len(opts):
+        return False, "选项无效"
+
+    correct = (choice == right)
+    with _write_lock:
+        conn.execute(
+            "INSERT OR IGNORE INTO daily_answers "
+            "(id,date,uid,name,choice,correct,createdAt) VALUES (?,?,?,?,?,?,?)",
+            ("d_" + secrets.token_hex(8), date_str, uid, name or "",
+             choice, 1 if correct else 0, int(time.time())))
+    detail["correct"] = correct
+    detail["already"] = False
+    detail["choice"] = choice
+    return True, detail
+
+
+def daily_board(date_str, limit=20):
+    """当天的答题龙虎榜：按「答对」优先、提交时间升序。"""
+    init()
+    conn = _connect()
+    _daily_tables(conn)
+    rows = conn.execute(
+        "SELECT name, choice, correct, createdAt FROM daily_answers "
+        "WHERE date=? ORDER BY correct DESC, createdAt ASC LIMIT ?",
+        (date_str, limit)).fetchall()
+    out = []
+    for i, r in enumerate(rows, 1):
+        out.append({
+            "rank": i, "name": r["name"],
+            "correct": bool(r["correct"]),
+            "createdAt": r["createdAt"],
+        })
+    total = conn.execute(
+        "SELECT COUNT(*) FROM daily_answers WHERE date=?",
+        (date_str,)).fetchone()[0]
+    right = conn.execute(
+        "SELECT COUNT(*) FROM daily_answers WHERE date=? AND correct=1",
+        (date_str,)).fetchone()[0]
+    return {"list": out, "total": total, "correct": right}
+
+
+def daily_my(date_str, uid):
+    """我今天的答题状态"""
+    init()
+    conn = _connect()
+    _daily_tables(conn)
+    r = conn.execute(
+        "SELECT * FROM daily_answers WHERE date=? AND uid=?",
+        (date_str, uid)).fetchone()
+    if not r:
+        return None
+    return {"choice": int(r["choice"]), "correct": bool(r["correct"]),
+            "createdAt": r["createdAt"]}
+
+
+def daily_streak(uid):
+    """连续答对天数。从今天往前数，哪天没答对就停。"""
+    init()
+    conn = _connect()
+    _daily_tables(conn)
+    rows = conn.execute(
+        "SELECT date, correct FROM daily_answers WHERE uid=? ORDER BY date DESC",
+        (uid,)).fetchall()
+    if not rows:
+        return 0
+    import datetime as _dt
+    today = _dt.date.today()
+    got = {}
+    for r in rows:
+        got[r["date"]] = bool(r["correct"])
+    n = 0
+    d = today
+    while True:
+        k = d.isoformat()
+        if k not in got:
+            # 今天还没答不算断（还没到截止时间）
+            if k == today.isoformat():
+                d = d - _dt.timedelta(days=1)
+                continue
+            break
+        if not got[k]:
+            break
+        n += 1
+        d = d - _dt.timedelta(days=1)
+    return n
+
+
+def daily_pick_builtin(date_str):
+    """从内置题库里按日期稳定地挑一道（同一天永远是同一道）。"""
+    if not DAILY_BUILTIN:
+        return None
+    # 用日期的哈希取模，保证同一天稳定、不同天分散
+    idx = int(hashlib.sha256(date_str.encode("utf-8")).hexdigest()[:8], 16)
+    return DAILY_BUILTIN[idx % len(DAILY_BUILTIN)]
