@@ -85,6 +85,7 @@ import ai_tutor as tutor          # noqa: E402
 import ai_tools                   # noqa: E402
 import attachments as att         # noqa: E402
 import ai365                      # noqa: E402
+import github_data      # noqa: E402
 import rag                        # noqa: E402
 import colorlog as cl             # noqa: E402
 
@@ -1317,6 +1318,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             date_str = (q.get("date") or "").strip() or _dt.date.today().isoformat()
             return self._ok(**db_mod.daily_board(date_str))
 
+        if path == "/api/github":
+            # 看别人（带 ?user=）不用登录；看自己不带的，需要登录才知道是谁
+            target = (q.get("user") or "").strip()
+            u = self._user()
+            if not target:
+                if not u:
+                    return self._err("请先登录", 401)
+                target = github_data.bound_name(u["id"])
+                if not target:
+                    return self._ok(bound=False)
+            force = (q.get("force") or "") in ("1", "true", "yes")
+            ok, data, meta = github_data.fetch(target, force=force)
+            if not ok:
+                return self._err(str(data), 502)
+            mine = bool(u and github_data.bound_name(u["id"]).lower() ==
+                        str(data.get("login") or "").lower())
+            return self._ok(bound=True, mine=mine, data=data,
+                            cached=meta.get("cached", False),
+                            stale=meta.get("stale", False),
+                            age=meta.get("age", 0))
+
         if path == "/api/graph":
             # 关联图谱：帖子 / 标签 / 作者 / 分类 的网状结构。
             # 阈值可以由前端调，方便「只看热门」和「全看」之间切换。
@@ -1396,6 +1418,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: POST
     def _api_post(self, path, body, q):
+        if path == "/api/github/bind":
+            u = self._need_user()
+            if not u:
+                return None
+            name = (body.get("user") or "").strip()
+            if not name:
+                return self._err("填一个 GitHub 用户名", 400)
+            # 先验一下这个号真的存在，避免绑上去刷新时才报错
+            ok, data, _meta = github_data.fetch(name)
+            if not ok:
+                return self._err(str(data), 400)
+            ok2, err = github_data.bind(u["id"], name)
+            if not ok2:
+                return self._err(str(err), 400)
+            return self._ok(bound=True, login=data.get("login"), data=data)
+
+        if path == "/api/github/unbind":
+            u = self._need_user()
+            if not u:
+                return None
+            github_data.unbind(u["id"])
+            return self._ok(bound=False)
+
         if path == "/api/daily/answer":
             u = self._need_user()
             if not u:

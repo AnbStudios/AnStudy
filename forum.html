@@ -830,6 +830,74 @@
   .chip.chip-art.on { background: linear-gradient(180deg,#e0a24a,#c9802a); border-color: #c9802a; }
 
   /* 分类分组：通用 / 理科 / 文科 各一行 */
+  /* ---- GitHub 集成 ---- */
+  /* 这两张卡在 .grid-main 里（两列网格）。让它们跨满整行，
+     否则热力图会被挤在第一列的窄条里，右边一大片空白。 */
+  .gh-card, .gh-bind {
+    margin-top: 14px; padding: 16px 18px;
+    grid-column: 1 / -1;
+  }
+  .gh-head { display: flex; align-items: flex-start; gap: 12px; }
+  .gh-avatar {
+    width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto;
+    border: 1px solid rgba(140,160,190,.3); object-fit: cover;
+  }
+  .gh-name { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+  .gh-name b { font-size: 15px; }
+  .gh-link { font-size: 12px; color: var(--accent, #3f6ecb); text-decoration: none; }
+  .gh-link:hover { text-decoration: underline; }
+  .gh-bio {
+    font-size: 12.5px; color: var(--muted, #7b8798);
+    margin-top: 3px; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .gh-stats { display: flex; gap: 22px; margin: 14px 0 4px; flex-wrap: wrap; }
+  .gh-stats div { text-align: center; }
+  .gh-stats b { display: block; font-size: 17px; line-height: 1.2; }
+  .gh-stats span { font-size: 11.5px; color: var(--muted, #7b8798); }
+  .gh-heat-wrap { margin-top: 14px; }
+  .gh-heat-title {
+    display: flex; align-items: baseline; gap: 10px;
+    font-size: 12.5px; color: var(--muted, #7b8798); margin-bottom: 8px;
+  }
+  .gh-heat { overflow-x: auto; padding-bottom: 2px; }
+  .gh-heat-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(7, 11px);
+    gap: 3px;
+    width: max-content;
+  }
+  .gh-heat-grid i {
+    width: 11px; height: 11px; border-radius: 3px;
+    background: rgba(140,160,190,.16);
+  }
+  .gh-heat-grid i.lv1 { background: rgba(63,168,138,.34); }
+  .gh-heat-grid i.lv2 { background: rgba(63,168,138,.58); }
+  .gh-heat-grid i.lv3 { background: rgba(63,168,138,.8); }
+  .gh-heat-grid i.lv4 { background: #2f8f74; }
+  .gh-heat-legend {
+    display: flex; align-items: center; gap: 4px;
+    margin-top: 8px; font-size: 11.5px; color: var(--muted, #7b8798);
+  }
+  .gh-heat-legend i {
+    width: 11px; height: 11px; border-radius: 3px;
+    background: rgba(140,160,190,.16);
+  }
+  .gh-heat-legend i.lv1 { background: rgba(63,168,138,.34); }
+  .gh-heat-legend i.lv2 { background: rgba(63,168,138,.58); }
+  .gh-heat-legend i.lv3 { background: rgba(63,168,138,.8); }
+  .gh-heat-legend i.lv4 { background: #2f8f74; }
+  .gh-heat-legend span:first-child { margin-right: 2px; }
+  .gh-heat-legend span:last-child { margin-left: 2px; }
+  .gh-bind-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  .gh-bind-tip {
+    font-size: 12.5px; color: var(--muted, #7b8798);
+    line-height: 1.7; margin-bottom: 11px;
+  }
+  .gh-bind-row { display: flex; gap: 9px; }
+  .gh-bind-row .input { flex: 1; }
+
   /* ---- 每日一题 ---- */
   .daily-banner {
     margin-bottom: 14px;
@@ -4826,7 +4894,48 @@ vague | adj. 模糊的"></textarea>
     </div>
 
     <div class="grid-main">
-      <div class="glass profile-card">
+            <div class="glass gh-bind" id="ghBind" hidden>
+        <div class="gh-bind-title">绑定 GitHub 账号</div>
+        <div class="gh-bind-tip">
+          填了之后个人主页会显示你的仓库星星数和提交热力图。
+          <b>别人也能看到</b>——这是公开数据。随时可以解绑。
+        </div>
+        <div class="gh-bind-row">
+          <input class="input" id="ghInput" placeholder="GitHub 用户名，比如 torvalds" maxlength="39">
+          <button class="btn btn-primary" id="ghBindBtn">绑定</button>
+        </div>
+        <div class="msg" id="ghMsg"></div>
+      </div>
+
+      <div class="glass gh-card" id="ghCard" hidden>
+        <div class="gh-head">
+          <img class="gh-avatar" id="ghAvatar" alt="" hidden>
+          <div style="min-width:0;flex:1">
+            <div class="gh-name"><b id="ghLogin"></b>
+              <a class="gh-link" id="ghLink" target="_blank" rel="noopener" hidden>GitHub ↗</a>
+            </div>
+            <div class="gh-bio" id="ghBio"></div>
+          </div>
+          <button class="btn btn-sm btn-ghost" id="ghRefresh" title="重新拉取">刷新</button>
+        </div>
+
+        <div class="gh-stats" id="ghStats"></div>
+
+        <div class="gh-heat-wrap">
+          <div class="gh-heat-title">
+            <span>提交热力图</span>
+            <span class="gh-heat-note" id="ghHeatNote"></span>
+          </div>
+          <div class="gh-heat" id="ghHeat"></div>
+          <div class="gh-heat-legend">
+            <span>少</span>
+            <i class="lv0"></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i>
+            <span>多</span>
+          </div>
+        </div>
+      </div>
+
+<div class="glass profile-card">
         <div class="av-row">
           <div class="av-big" id="pfAvatar">
             <img id="pfAvatarImg" alt="" hidden>
@@ -8236,6 +8345,8 @@ vague | adj. 模糊的"></textarea>
     // 错题本 + 徽章
     refreshFlashUI();
     refreshBadgeUI();
+    // GitHub 卡片（没绑定就显示绑定表单）
+    if (!ghState.loaded) { ghState.loaded = true; loadGithub(); }
   }
 
   // 头像：选图 → 压缩 → 存 data URL
@@ -10557,6 +10668,12 @@ vague | adj. 模糊的"></textarea>
     on('btnOpenShop', () => openShop());
 on('btnOpenGraph', () => openGraph());
 on('btnOpenCode', () => openCode());
+on('ghBindBtn', () => bindGithub());
+on('ghRefresh', () => refreshGithub());
+var _ghInp = $('ghInput');
+if (_ghInp) _ghInp.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') bindGithub();
+});
 on('dailyToggle', () => {
   dailyState.collapsed = !dailyState.collapsed;
   var b = $('dailyBody');
@@ -11554,6 +11671,168 @@ async function loadDailyBoard() {
     row.innerHTML = parts.join('');
   } catch (e) {
     row.textContent = '';
+  }
+}
+
+
+/* ================================================================ GitHub 集成
+ *
+ * 绿格子自己画：7 行 × N 列的 CSS Grid，不引 calendar-heatmap 库。
+ *
+ * 数据是近似值：GitHub 没有「每天提交数」的公开 REST 接口
+ * （contributions 只在网页/GraphQL 里有），所以用 public events
+ * 里 PushEvent 的 commit 数累加。页面上标明了。
+ */
+var ghState = { loaded: false, data: null };
+
+async function loadGithub() {
+  var card = $('ghCard');
+  var bind = $('ghBind');
+  if (!card || !bind) return;
+  try {
+    var d = await api('/api/github');
+    if (!d || !d.ok) throw new Error((d && d.error) || '');
+    if (!d.bound) {
+      card.hidden = true;
+      bind.hidden = false;
+      return;
+    }
+    bind.hidden = true;
+    card.hidden = false;
+    renderGithub(d);
+  } catch (e) {
+    card.hidden = true;
+    bind.hidden = false;
+    var m = $('ghMsg');
+    if (m) m.textContent = '';
+  }
+}
+
+function renderGithub(d) {
+  var g = d.data || {};
+  var av = $('ghAvatar');
+  if (av) {
+    if (g.avatar) { av.src = g.avatar; av.hidden = false; }
+    else av.hidden = true;
+  }
+  var lg = $('ghLogin');
+  if (lg) lg.textContent = g.login || '';
+  var lk = $('ghLink');
+  if (lk) {
+    if (g.htmlUrl) { lk.href = g.htmlUrl; lk.hidden = false; }
+    else lk.hidden = true;
+  }
+  var bio = $('ghBio');
+  if (bio) bio.textContent = g.name || g.bio || '';
+
+  var stats = $('ghStats');
+  if (stats) {
+    var items = [
+      ['仓库', g.publicRepos || 0],
+      ['星星', g.stars || 0],
+      ['关注者', g.followers || 0],
+      ['近 26 周提交', (g.heatmap && g.heatmap.total) || 0]
+    ];
+    stats.innerHTML = items.map(function (it) {
+      return '<div><b>' + it[1] + '</b><span>' + it[0] + '</span></div>';
+    }).join('');
+  }
+
+  var note = $('ghHeatNote');
+  if (note) {
+    var bits = [];
+    if (g.approximate) bits.push('按公开活动估算');
+    if (d.cached) {
+      var h = Math.round((d.age || 0) / 3600);
+      bits.push(h > 0 ? (h + ' 小时前缓存') : '刚刚缓存');
+    }
+    if (d.stale) bits.push('GitHub 暂时拿不到，显示旧数据');
+    note.textContent = bits.join(' · ');
+  }
+
+  renderHeatmap((g.heatmap && g.heatmap.days) || []);
+}
+
+function renderHeatmap(days) {
+  var box = $('ghHeat');
+  if (!box) return;
+  if (!days.length) {
+    box.innerHTML = '<div class="empty">没有活动数据</div>';
+    return;
+  }
+
+  // 找出最大值，用来分档
+  var max = 0;
+  days.forEach(function (d) { if (d.count > max) max = d.count; });
+
+  // 第一天要补齐到「周日开头」，否则整张图会错位
+  // getDay(): 周日=0 … 周六=6
+  var first = new Date(days[0].date + 'T00:00:00');
+  var pad = first.getDay();
+
+  var cells = [];
+  for (var i = 0; i < pad; i++) cells.push(null);
+  days.forEach(function (d) { cells.push(d); });
+  // 尾部补齐成整周
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  var html = '<div class="gh-heat-grid">';
+  cells.forEach(function (d) {
+    if (!d) {
+      html += '<i></i>';
+      return;
+    }
+    var lv = 0;
+    if (d.count > 0) {
+      if (max <= 4) lv = Math.min(4, d.count);
+      else {
+        var r = d.count / max;
+        lv = r > 0.75 ? 4 : r > 0.5 ? 3 : r > 0.25 ? 2 : 1;
+      }
+    }
+    html += '<i class="' + (lv ? 'lv' + lv : '') + '" title="' +
+      d.date + '：' + d.count + ' 次提交"></i>';
+  });
+  html += '</div>';
+  box.innerHTML = html;
+}
+
+async function bindGithub() {
+  var inp = $('ghInput');
+  var msg = $('ghMsg');
+  var btn = $('ghBindBtn');
+  if (!inp) return;
+  var name = (inp.value || '').trim();
+  if (!name) {
+    if (msg) msg.textContent = '填一个用户名';
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '绑定中…'; }
+  if (msg) msg.textContent = '';
+  try {
+    var d = await api('/api/github/bind', { method: 'POST', body: { user: name } });
+    if (!d || !d.ok) throw new Error((d && d.error) || '绑定失败');
+    if (msg) msg.textContent = '';
+    inp.value = '';
+    ghState.loaded = false;
+    loadGithub();
+  } catch (e) {
+    if (msg) msg.textContent = String(e.message || e);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '绑定'; }
+  }
+}
+
+async function refreshGithub() {
+  var btn = $('ghRefresh');
+  if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
+  try {
+    var d = await api('/api/github?force=1');
+    if (d && d.ok && d.bound) renderGithub(d);
+  } catch (e) {
+    toast(String(e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '刷新'; }
   }
 }
 
