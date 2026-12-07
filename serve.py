@@ -86,6 +86,7 @@ import ai_tools                   # noqa: E402
 import attachments as att         # noqa: E402
 import ai365                      # noqa: E402
 import github_data      # noqa: E402
+import mindmap          # noqa: E402
 import rag                        # noqa: E402
 import colorlog as cl             # noqa: E402
 
@@ -1418,6 +1419,73 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---------------------------------------------------------------- API: POST
     def _api_post(self, path, body, q):
+        if path == "/api/ai/mindmap":
+            # 从一篇帖子生成 Mermaid 脑图
+            u = self._need_user()
+            if not u:
+                return None
+            pid = (body.get("id") or "").strip()
+            if not pid:
+                return self._err("缺少帖子 id", 400)
+            p = fm.get_post(pid)
+            if not p:
+                return self._err("帖子不存在", 404)
+
+            title = p.get("title") or ""
+            text = p.get("body") or ""
+            if len(text.strip()) < 80:
+                return self._err("这篇太短了，不需要脑图", 400)
+
+            # 已经生成过就直接给（省钱也省时间）
+            try:
+                cached = db_mod.mindmap_get(pid)
+                if cached:
+                    return self._ok(code=cached["code"], source=cached["source"],
+                                    cached=True)
+            except Exception:
+                pass
+
+            limited, wait = ai.rate_limited_tool(u["id"], "mindmap")
+            if limited:
+                return self._err("AI365 忙不过来，请 %d 秒后再试" % wait, 429)
+
+            code = None
+            source = "ai"
+            err = ""
+            if ai.load_config().get("enabled") and ai.is_configured(self._ai_provider(u)):
+                try:
+                    prompt = mindmap.build_prompt(title, text)
+                    # 帖子太长会吃满上下文，截断；脑图本来也只要骨架
+                    excerpt = text if len(text) <= 4000 else text[:4000] + "\n…（后文略）"
+                    ok, res, _meta = ai.ask(prompt, excerpt, api_key=None,
+                                            max_tokens=900)
+                    if ok:
+                        got, parsed = mindmap.parse_mermaid(res)
+                        if got:
+                            code = parsed
+                        else:
+                            err = str(parsed)
+                    else:
+                        err = str(res)[:80]
+                except Exception:
+                    traceback.print_exc()
+                    err = "AI 调用出错"
+
+            if not code:
+                # 兜底：按标题结构切，虽然不是 AI 但真实反映文章结构
+                code = mindmap.fallback_from_post(title, text)
+                source = "fallback"
+                if not code:
+                    return self._err(err or "生成失败，换个帖子试试", 502)
+
+            try:
+                db_mod.mindmap_put(pid, code, source)
+            except Exception:
+                traceback.print_exc()
+
+            return self._ok(code=code, source=source, cached=False,
+                            note=("" if source == "ai" else "AI 暂时不可用，按文章标题结构生成"))
+
         if path == "/api/github/bind":
             u = self._need_user()
             if not u:

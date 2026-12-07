@@ -3300,3 +3300,39 @@ def daily_pick_builtin(date_str):
     # 用日期的哈希取模，保证同一天稳定、不同天分散
     idx = int(hashlib.sha256(date_str.encode("utf-8")).hexdigest()[:8], 16)
     return DAILY_BUILTIN[idx % len(DAILY_BUILTIN)]
+
+
+# ================================================================ 脑图缓存
+#
+# 一篇帖子生成一次就够了 —— 每次点都调模型既慢又烧额度。
+def _mindmap_table(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mindmaps ("
+        " postId TEXT PRIMARY KEY,"
+        " code TEXT,"
+        " source TEXT,"
+        " createdAt INTEGER"
+        ")")
+
+
+def mindmap_get(post_id):
+    init()
+    conn = _connect()
+    _mindmap_table(conn)
+    row = conn.execute("SELECT code, source FROM mindmaps WHERE postId=?",
+                       (post_id,)).fetchone()
+    if not row:
+        return None
+    return {"code": row["code"] or "", "source": row["source"] or "ai"}
+
+
+def mindmap_put(post_id, code, source="ai"):
+    init()
+    conn = _connect()
+    _mindmap_table(conn)
+    with _write_lock:
+        conn.execute(
+            "INSERT OR REPLACE INTO mindmaps (postId, code, source, createdAt)"
+            " VALUES (?,?,?,?)",
+            (post_id, code, source, int(time.time())))
+    return True

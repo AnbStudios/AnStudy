@@ -830,6 +830,19 @@
   .chip.chip-art.on { background: linear-gradient(180deg,#e0a24a,#c9802a); border-color: #c9802a; }
 
   /* 分类分组：通用 / 理科 / 文科 各一行 */
+  /* ---- 知识脑图 ---- */
+  .mmd-wrap { margin-top: 14px; padding: 14px 16px; }
+  .mmd-head {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+  }
+  .mmd-note { font-size: 12px; color: var(--muted, #7b8798); }
+  .mmd-body { overflow-x: auto; }
+  .mmd-body .md-mermaid { margin: 0; }
+  .mmd-body svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  .mmd-loading {
+    font-size: 13px; color: var(--muted, #7b8798); padding: 14px 0;
+  }
+
   /* ---- GitHub 集成 ---- */
   /* 这两张卡在 .grid-main 里（两列网格）。让它们跨满整行，
      否则热力图会被挤在第一列的窄条里，右边一大片空白。 */
@@ -4284,6 +4297,7 @@
       <button class="btn btn-sm" id="btnBack">← 返回列表</button>
       <div style="flex:1"></div>
       <button class="btn btn-sm btn-ghost" id="btnPostReload">刷新</button>
+      <button class="btn btn-sm btn-ghost" id="mmdBtn" title="把这篇帖子的结构画成脑图">知识脑图</button>
     </div>
     <div class="post-detail glass" id="postDetail"></div>
 
@@ -4298,6 +4312,17 @@
       </div>
       <div class="ai-body" id="aiBody"></div>
       <div class="ai-tip" id="aiTip"></div>
+    </div>
+
+    <!-- 知识脑图 -->
+    <div class="glass mmd-wrap" id="mmdWrap" hidden>
+      <div class="mmd-head">
+        <span class="ai-badge">知识脑图</span>
+        <span class="mmd-note" id="mmdNote"></span>
+        <div style="flex:1"></div>
+        <button class="btn btn-sm btn-ghost" id="mmdClose">收起</button>
+      </div>
+      <div class="mmd-body" id="mmdBody"></div>
     </div>
 
     <!-- AI 学习工具 -->
@@ -6328,6 +6353,16 @@ vague | adj. 模糊的"></textarea>
       // 行内代码先处理，里面的内容不再参与后续规则
       x = x.replace(/`([^`\n]+)`/g, (_, c) => stash(
         '<code class="md-inline-code">' + c + '</code>'));
+      // 行内公式也算「代码类」内容，必须排在强调/链接之前。
+      //
+      // 为什么在这里还要处理一次：
+      //   表格（第 3 步）、列表（第 6 步）都是先按下标切好、再调 inline()
+      //   拼单元格。而全局的 $...$ 替换在第 3.5 步，那时表格已经渲染完了，
+      //   单元格里的 $x$ 就永远是原文 —— 表现为表格里显示 "$x$" 而不是公式。
+      x = x.replace(/\$\$([^$\n]+?)\$\$/g, (m2, body) =>
+        stash(mathHTML_(body, false)));
+      x = x.replace(/\$([^$\n]+?)\$/g, (m2, body) =>
+        stash(mathHTML_(body, false)));
       // 粗体 **x**
       x = x.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
       // 斜体 *x*（避开已处理的 **）
@@ -6464,8 +6499,19 @@ vague | adj. 模糊的"></textarea>
     closeLists(0);
 
     let html = out.join('\n');
-    // 还原占位块
-    html = html.replace(/\u0001B(\d+)B\u0001/g, (_, n) => blocks[Number(n)] || '');
+    // 还原占位块。
+    //
+    // 要循环还原，不能只 replace 一次：
+    //   表格在 early 阶段就被 stash 成一个占位符，
+    //   而表格的单元格里 inline() 又往 blocks 里 push 了公式 HTML
+    //   （表格里的 $x$ 不经过全局的 3.5 步，只能在 inline 里补）。
+    //   一次替换只会把表格 HTML 塞回去，里面嵌套的公式占位符还是原样，
+    //   于是页面上显示成 "B0B"。
+    for (let guard = 0; guard < 5; guard++) {
+      const before = html;
+      html = html.replace(/\u0001B(\d+)B\u0001/g, (_, n) => blocks[Number(n)] || '');
+      if (html === before) break;
+    }
     // 后处理：把「单项有序列表 + 紧跟 ul」转成小标题
     // （AI 常把「1. 制造过程：」当标题写，渲染后会出现好几个 1.）
     try { html = resolveHeadingLists(html); } catch (e) {}
@@ -10669,6 +10715,16 @@ vague | adj. 模糊的"></textarea>
 on('btnOpenGraph', () => openGraph());
 on('btnOpenCode', () => openCode());
 on('ghBindBtn', () => bindGithub());
+on('mmdBtn', () => {
+  var pid = (state.post && state.post.id) || '';
+  if (!pid) { toast('先打开一篇帖子'); return; }
+  if (mmdState.busy) return;
+  genMindmap(pid);
+});
+on('mmdClose', () => {
+  var w = $('mmdWrap');
+  if (w) w.hidden = true;
+});
 on('ghRefresh', () => refreshGithub());
 var _ghInp = $('ghInput');
 if (_ghInp) _ghInp.addEventListener('keydown', (e) => {
@@ -11834,6 +11890,81 @@ async function refreshGithub() {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '刷新'; }
   }
+}
+
+
+/* ================================================================ 知识脑图
+ *
+ * 后端返回的 Mermaid 代码已经过语法校验（见 mindmap.parse_mermaid），
+ * 但 mermaid.render 仍然可能失败 —— 所以这里必须 try/catch，
+ * 失败只提示，不能让异常冒出去把帖子页搞白。
+ */
+var mmdState = { busy: false, postId: '' };
+
+async function genMindmap(pid) {
+  var wrap = $('mmdWrap');
+  var body = $('mmdBody');
+  var note = $('mmdNote');
+  var btn = $('mmdBtn');
+  if (!wrap || !body || !pid) return;
+
+  wrap.hidden = false;
+  body.innerHTML = '<div class="mmd-loading">AI 正在读这篇帖子…</div>';
+  if (note) note.textContent = '';
+  if (btn) { btn.disabled = true; }
+  mmdState.busy = true;
+  mmdState.postId = pid;
+
+  try {
+    var d = await api('/api/ai/mindmap', { method: 'POST', body: { id: pid } });
+    if (!d || !d.ok) throw new Error((d && d.error) || '生成失败');
+    if (note) {
+      var bits = [];
+      if (d.source === 'ai') bits.push('AI 提取');
+      else bits.push(d.note || '按文章结构生成');
+      if (d.cached) bits.push('已缓存');
+      note.textContent = bits.join(' · ');
+    }
+    await paintMindmap(d.code);
+  } catch (e) {
+    body.innerHTML = '<div class="mmd-loading">' + escHtml(String(e.message || e)) + '</div>';
+  } finally {
+    if (btn) { btn.disabled = false; }
+    mmdState.busy = false;
+  }
+}
+
+async function paintMindmap(code) {
+  var body = $('mmdBody');
+  if (!body) return;
+  if (!code || !code.trim()) {
+    body.innerHTML = '<div class="mmd-loading">没有生成出内容</div>';
+    return;
+  }
+  // 建一个带 data-src + data-pending 的节点，交给现有 renderMermaid 处理
+  var box = document.createElement('div');
+  box.className = 'md-mermaid';
+  box.setAttribute('data-src', code);
+  box.setAttribute('data-pending', '1');
+  body.innerHTML = '';
+  body.appendChild(box);
+
+  try {
+    await renderMermaid(body);
+  } catch (e) {
+    // mermaid 抛异常时兜底：给源码让用户能看
+    body.innerHTML = '<div class="mmd-loading">渲染失败，下面是原始代码</div>' +
+      '<pre class="mmd-raw"><code>' + escHtml(code) + '</code></pre>';
+    return;
+  }
+  // renderMermaid 是异步补的，给一点时间再检查有没有出 svg
+  setTimeout(function () {
+    var hasSvg = body.querySelector('svg');
+    if (!hasSvg && body.querySelector('.md-mermaid')) {
+      body.innerHTML = '<div class="mmd-loading">这张图渲染不出来，下面是原始代码</div>' +
+        '<pre class="mmd-raw"><code>' + escHtml(code) + '</code></pre>';
+    }
+  }, 1200);
 }
 
 async function openShop() {
