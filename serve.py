@@ -982,6 +982,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                     subject=(qp.get("subject") or None))
             return self._ok(cards=cards, stats=db_mod.text_stats(u["id"]))
 
+        if path == "/api/learning":
+            # 学习仪表盘：趋势 + 掌握度 + 弱点 + 学科拆解
+            u = self._need_user()
+            if not u:
+                return None
+            try:
+                days = int(q.get("days", 30) or 30)
+            except (TypeError, ValueError):
+                days = 30
+            days = max(7, min(180, days))
+            return self._ok(**db_mod.learning_dashboard(u["id"], days))
+
         if path == "/api/memory/overview":
             # 三种卡片的合并概览（单词 / 课文 / 错题）
             u = self._need_user()

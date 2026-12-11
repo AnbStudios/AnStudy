@@ -490,6 +490,48 @@ AI 不可用时自动退回内置的 30 道题。
 | `POST /api/text/review` | 需登录 | `id` `quality` |
 | `POST /api/text/delete` | 需登录 | `id` |
 
+### `GET /api/learning` — **需登录**
+
+学习仪表盘：趋势、掌握度、弱点、学科拆解。
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `days` | 30 | 趋势天数，7–180（超出会夹到边界） |
+
+```json
+{
+  "ok": true,
+  "streak": 2,
+  "overview": { "reviewedToday": 0, "accuracy": 0, "due": 5 },
+  "levels": {
+    "word": { "mastered": 2, "learning": 2, "new": 1, "total": 5 },
+    "text": { "mastered": 0, "learning": 0, "new": 0, "total": 0 },
+    "flash": { "mastered": 0, "learning": 0, "new": 0, "total": 0 },
+    "all": { "mastered": 2, "learning": 2, "new": 1, "total": 5 }
+  },
+  "trend": [{ "date": "2026-12-11", "count": 4, "correct": 4 }],
+  "weak": [{ "kind": "word", "id": "w_x", "label": "vague",
+             "reviews": 7, "correct": 4, "rate": 57.1, "interval": 8 }],
+  "subjects": [{ "name": "单词 · 考研", "total": 5, "mastered": 2, "pct": 40 }]
+}
+```
+
+**掌握度的分档依据**：SM-2 的 `interval`（下次复习间隔天数）。
+`srs.py` 的阶梯是 1 → 6 → 15 → 38 → 95 → 238 天，
+所以取 21 天作为「已掌握」的分界，它正好跨过 15→38 那一跳，
+是短期记忆和长期记忆的自然断点。
+
+| 档位 | 条件 |
+|------|------|
+| 已掌握 | `interval >= 21` |
+| 学习中 | `1 <= interval < 21` |
+| 待学 | `interval < 1` |
+
+**弱点榜**只算复习 ≥ 2 次的卡片 —— 只错过一次说明不了什么，
+否则新卡错一次就霸占榜单。
+
+**趋势**按天补 0：没有记录的日子也返回，否则折线会错位。
+
 ### `GET /api/memory/overview` — **需登录**
 
 三套系统合起来的概览：今天到期多少、总进度。

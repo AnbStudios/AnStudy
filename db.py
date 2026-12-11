@@ -3336,3 +3336,206 @@ def mindmap_put(post_id, code, source="ai"):
             " VALUES (?,?,?,?)",
             (post_id, code, source, int(time.time())))
     return True
+
+
+# ================================================================ 学习仪表盘
+#
+# 回答三个问题：趋势、掌握度、弱点。
+# 与 memory_overview 的分工：那个看「今天要做什么」，这个看「我在往哪走」。
+
+MASTER_INTERVAL = 21      # interval >= 这个值算「已掌握」
+LEARN_INTERVAL = 1        # interval >= 1 但 < MASTER 算「学习中」
+
+
+def _card_table(name):
+    """三套卡片存放在不同的表里，字段名一致，统一成 (table, uid_col)。"""
+    return {
+        "word": "word_cards",
+        "text": "text_cards",
+        "flash": "flashcards",
+    }[name]
+
+
+def learning_levels(uid):
+    """
+    把三套卡片按记忆强度分成三档。
+
+    返回 {word:{mastered,learning,new,total}, text:{...}, flash:{...}, all:{...}}
+    """
+    init()
+    conn = _connect()
+    out = {}
+    agg = {"mastered": 0, "learning": 0, "new": 0, "total": 0}
+    for key, table in (("word", "word_cards"), ("text", "text_cards"),
+                       ("flash", "flashcards")):
+        row = conn.execute(
+            "SELECT "
+            " SUM(CASE WHEN interval >= ? THEN 1 ELSE 0 END) AS m,"
+            " SUM(CASE WHEN interval >= ? AND interval < ? THEN 1 ELSE 0 END) AS l,"
+            " SUM(CASE WHEN COALESCE(interval,0) < ? THEN 1 ELSE 0 END) AS n,"
+            " COUNT(*) AS t "
+            "FROM %s WHERE uid=?" % table,
+            (MASTER_INTERVAL, LEARN_INTERVAL, MASTER_INTERVAL,
+             LEARN_INTERVAL, uid)).fetchone()
+        d = {
+            "mastered": int(row["m"] or 0),
+            "learning": int(row["l"] or 0),
+            "new": int(row["n"] or 0),
+            "total": int(row["t"] or 0),
+        }
+        out[key] = d
+        for k in agg:
+            agg[k] += d[k]
+    out["all"] = agg
+    return out
+
+
+def learning_trend(uid, days=30):
+    """
+    最近 N 天每天的复习量和正确数。
+
+    返回 [{"date": "2026-12-11", "count": n, "correct": n}, ...]
+    没有记录的那天补 0 —— 图表需要连续的横轴，缺日期会让折线错位。
+    """
+    import datetime as _dt
+    init()
+    conn = _connect()
+    today = _dt.date.today()
+    start = today - _dt.timedelta(days=days - 1)
+    start_ms = int(time.mktime(start.timetuple()) * 1000)
+    rows = conn.execute(
+        "SELECT date(createdAt/1000, 'unixepoch', 'localtime') AS d,"
+        " COUNT(*) AS n, SUM(correct) AS ok "
+        "FROM review_logs WHERE uid=? AND createdAt>=? GROUP BY d",
+        (uid, start_ms)).fetchall()
+    got = {r["d"]: (int(r["n"] or 0), int(r["ok"] or 0)) for r in rows}
+    out = []
+    d = start
+    while d <= today:
+        k = d.isoformat()
+        n, ok = got.get(k, (0, 0))
+        out.append({"date": k, "count": n, "correct": ok})
+        d += _dt.timedelta(days=1)
+    return out
+
+
+def learning_weak(uid, limit=5):
+    """
+    找出最容易错的卡片。
+
+    判据：复习次数 >= 2 且正确率最低。
+    只复习过 1 次的卡不参与排序 —— 一次对错说明不了什么，
+    否则新卡错一次就霸占弱点榜。
+    """
+    init()
+    conn = _connect()
+    # 卡片表里只有 reps / lapses，没有逐次的 correct 记录。
+    # 真正的对错流水在 review_logs 里（kind + cardId + correct），
+    # 所以弱点榜要从那边聚合，join 回卡片表拿标题。
+    LABEL = {
+        "word": ("word_cards", "word"),
+        "text": ("text_cards", "title"),
+        "flash": ("flashcards", "question"),
+    }
+    out = []
+    for kind, (table, col) in LABEL.items():
+        rows = conn.execute(
+            "SELECT l.cardId AS id, c.%s AS label,"
+            " COUNT(*) AS n, SUM(l.correct) AS ok"
+            " FROM review_logs l JOIN %s c ON c.id = l.cardId"
+            " WHERE l.uid=? AND l.kind=? AND c.uid=?"
+            " GROUP BY l.cardId HAVING n >= 2"
+            " ORDER BY (CAST(SUM(l.correct) AS REAL) / COUNT(*)) ASC, n DESC"
+            " LIMIT ?" % (col, table),
+            (uid, kind, uid, limit)).fetchall()
+        for r in rows:
+            n = int(r["n"] or 0)
+            ok = int(r["ok"] or 0)
+            card = conn.execute(
+                "SELECT interval FROM %s WHERE id=?" % table, (r["id"],)).fetchone()
+            out.append({
+                "kind": kind,
+                "id": r["id"],
+                "label": (r["label"] or "")[:40],
+                "reviews": n,
+                "correct": ok,
+                "rate": round(ok * 100.0 / n, 1) if n else 0,
+                "interval": int(card["interval"] or 0) if card else 0,
+            })
+    out.sort(key=lambda x: (x["rate"], -x["reviews"]))
+    return out[:limit]
+
+
+def learning_streak(uid):
+    """
+    连续学习天数。今天没复习不算断（还没到截止时间），从昨天往前数。
+    """
+    import datetime as _dt
+    init()
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT DISTINCT date(createdAt/1000, 'unixepoch', 'localtime') AS d "
+        "FROM review_logs WHERE uid=? ORDER BY d DESC LIMIT 400", (uid,)).fetchall()
+    have = {r["d"] for r in rows}
+    if not have:
+        return 0
+    today = _dt.date.today()
+    n = 0
+    d = today
+    if today.isoformat() not in have:
+        d = today - _dt.timedelta(days=1)
+    while d.isoformat() in have:
+        n += 1
+        d -= _dt.timedelta(days=1)
+    return n
+
+
+def learning_subjects(uid):
+    """
+    按学科方向拆解掌握度。
+
+    单词按 book（词书）分，课文按 subject（语文/英语）分。
+    错题本没有学科字段，归到「错题」一档。
+    """
+    init()
+    conn = _connect()
+    out = []
+    rows = conn.execute(
+        "SELECT COALESCE(NULLIF(book,''),'默认词书') AS k, COUNT(*) AS t,"
+        " SUM(CASE WHEN interval >= ? THEN 1 ELSE 0 END) AS m "
+        "FROM word_cards WHERE uid=? GROUP BY k", (MASTER_INTERVAL, uid)).fetchall()
+    for r in rows:
+        out.append({"name": "单词 · " + r["k"], "total": int(r["t"]),
+                    "mastered": int(r["m"] or 0)})
+    rows = conn.execute(
+        "SELECT COALESCE(NULLIF(subject,''),'未分类') AS k, COUNT(*) AS t,"
+        " SUM(CASE WHEN interval >= ? THEN 1 ELSE 0 END) AS m "
+        "FROM text_cards WHERE uid=? GROUP BY k", (MASTER_INTERVAL, uid)).fetchall()
+    for r in rows:
+        out.append({"name": "课文 · " + r["k"], "total": int(r["t"]),
+                    "mastered": int(r["m"] or 0)})
+    row = conn.execute(
+        "SELECT COUNT(*) AS t, SUM(CASE WHEN interval >= ? THEN 1 ELSE 0 END) AS m "
+        "FROM flashcards WHERE uid=?", (MASTER_INTERVAL, uid)).fetchone()
+    if int(row["t"] or 0):
+        out.append({"name": "错题本", "total": int(row["t"]),
+                    "mastered": int(row["m"] or 0)})
+    for item in out:
+        item["pct"] = (round(item["mastered"] * 100.0 / item["total"], 1)
+                       if item["total"] else 0)
+    out.sort(key=lambda x: (-x["total"]))
+    return out
+
+
+def learning_dashboard(uid, days=30):
+    """仪表盘要的全部数据，一次查完。"""
+    ov = memory_overview(uid)
+    lv = learning_levels(uid)
+    return {
+        "overview": ov,
+        "levels": lv,
+        "trend": learning_trend(uid, days),
+        "weak": learning_weak(uid),
+        "streak": learning_streak(uid),
+        "subjects": learning_subjects(uid),
+    }

@@ -811,6 +811,73 @@
   .chip.chip-art.on { background: linear-gradient(180deg,#e0a24a,#c9802a); border-color: #c9802a; }
 
   /* 分类分组：通用 / 理科 / 文科 各一行 */
+  /* ---- 学习仪表盘 ---- */
+  .learn-top {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .learn-kpi {
+    padding: 14px 12px; border-radius: 14px; text-align: center;
+    background: rgba(255,255,255,.5);
+    border: 1px solid rgba(140,160,190,.24);
+  }
+  .learn-kpi b { display: block; font-size: 22px; line-height: 1.2; }
+  .learn-kpi span { font-size: 12px; color: var(--muted, #7b8798); }
+  .learn-card { padding: 16px 18px; margin-bottom: 12px; }
+  .learn-head {
+    display: flex; align-items: baseline; gap: 10px;
+    font-size: 13.5px; font-weight: 600; margin-bottom: 12px;
+  }
+  .learn-sub { font-size: 11.5px; font-weight: 400; color: var(--muted, #7b8798); margin-left: auto; }
+  .learn-chart-wrap { height: 160px; position: relative; }
+  #learnChart { width: 100%; height: 100%; display: block; }
+  .learn-bar {
+    display: flex; height: 14px; border-radius: 7px;
+    overflow: hidden; background: rgba(140,160,190,.14);
+  }
+  .learn-bar i { display: block; height: 100%; }
+  .learn-bar i.m { background: #2f8f74; }
+  .learn-bar i.l { background: rgba(63,168,138,.5); }
+  .learn-bar i.n { background: rgba(140,160,190,.28); }
+  .learn-legend2 {
+    display: flex; gap: 16px; margin-top: 9px;
+    font-size: 12px; color: var(--muted, #7b8798);
+  }
+  .learn-legend2 i {
+    display: inline-block; width: 9px; height: 9px;
+    border-radius: 3px; margin-right: 5px; vertical-align: middle;
+  }
+  .learn-legend2 i.m { background: #2f8f74; }
+  .learn-legend2 i.l { background: rgba(63,168,138,.5); }
+  .learn-legend2 i.n { background: rgba(140,160,190,.28); }
+  .learn-subj { display: flex; flex-direction: column; gap: 10px; }
+  .learn-subj-row { font-size: 12.5px; }
+  .learn-subj-top { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .learn-subj-bar {
+    height: 7px; border-radius: 4px;
+    background: rgba(140,160,190,.16); overflow: hidden;
+  }
+  .learn-subj-bar i { display: block; height: 100%; background: #2f8f74; }
+  .learn-weak { display: flex; flex-direction: column; gap: 8px; }
+  .learn-weak-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 11px;
+    background: rgba(255,255,255,.6);
+    border: 1px solid rgba(140,160,190,.2);
+    font-size: 13px;
+  }
+  .learn-weak-row .k {
+    flex: 0 0 auto; font-size: 11px; padding: 1px 7px;
+    border-radius: 999px; background: rgba(91,141,239,.14); color: #3f6ecb;
+  }
+  .learn-weak-row .lbl { flex: 1; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .learn-weak-row .rate { flex: 0 0 auto; font-size: 12px; color: #c45555; }
+  .learn-empty { font-size: 13px; color: var(--muted, #7b8798); padding: 10px 0; }
+  @media (max-width: 620px) { .learn-chart-wrap { height: 130px; } }
+
   /* ---- 知识脑图 ---- */
   .mmd-wrap { margin-top: 14px; padding: 14px 16px; }
   .mmd-head {

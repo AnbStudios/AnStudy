@@ -697,6 +697,64 @@
     </div>
   </section>
 
+  <!-- 学习仪表盘 -->
+  <section class="view" id="view-learning">
+    <div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-sm" id="btnLearningBack">← 返回</button>
+      <b style="margin-left:4px">学习仪表盘</b>
+      <div style="flex:1"></div>
+      <select class="input input-sm" id="learnRange" style="width:auto;padding:6px 10px">
+        <option value="7">近 7 天</option>
+        <option value="30" selected>近 30 天</option>
+        <option value="90">近 90 天</option>
+      </select>
+      <button class="btn btn-sm btn-ghost" id="btnLearningRefresh">刷新</button>
+    </div>
+
+    <div class="learn-top" id="learnTop">
+      <div class="learn-kpi"><b id="learnStreak">0</b><span>连续学习</span></div>
+      <div class="learn-kpi"><b id="learnDone">0</b><span>今天复习</span></div>
+      <div class="learn-kpi"><b id="learnAcc">0%</b><span>今日正确率</span></div>
+      <div class="learn-kpi"><b id="learnDue">0</b><span>今日待复习</span></div>
+    </div>
+
+    <div class="glass panel learn-card">
+      <div class="learn-head">
+        <span>记忆趋势</span>
+        <span class="learn-sub" id="learnTrendSum"></span>
+      </div>
+      <div class="learn-chart-wrap">
+        <canvas id="learnChart"></canvas>
+      </div>
+    </div>
+
+    <div class="glass panel learn-card">
+      <div class="learn-head">
+        <span>掌握度</span>
+        <span class="learn-sub" id="learnTotalNote"></span>
+      </div>
+      <div class="learn-bar" id="learnBar"></div>
+      <div class="learn-legend2">
+        <span><i class="m"></i>已掌握</span>
+        <span><i class="l"></i>学习中</span>
+        <span><i class="n"></i>待学</span>
+      </div>
+    </div>
+
+    <div class="glass panel learn-card">
+      <div class="learn-head"><span>按方向拆解</span></div>
+      <div class="learn-subj" id="learnSubj"></div>
+    </div>
+
+    <div class="glass panel learn-card">
+      <div class="learn-head">
+        <span>薄弱环节</span>
+        <span class="learn-sub">复习 ≥ 2 次且正确率最低的</span>
+      </div>
+      <div class="learn-weak" id="learnWeak"></div>
+    </div>
+  </section>
+
   <!-- 艾宾浩斯记忆 -->
   <section class="view" id="view-memory">
     <div class="toolbar" style="margin-bottom:14px">
@@ -874,6 +932,7 @@ vague | adj. 模糊的"></textarea>
       <div style="flex:1"></div>
       <button class="btn btn-sm btn-ghost" id="btnOpenMemory">记忆</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenShop">积分商店</button>
+      <button class="btn btn-sm btn-ghost" id="btnOpenLearning">仪表盘</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenSettings">设置</button>
     </div>
 
@@ -1729,7 +1788,7 @@ vague | adj. 模糊的"></textarea>
   function show(v) {
     ['auth', 'forgot', 'list', 'post', 'compose', 'keygate', 'admin', 'tutor',
      'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks',
-     'shop', 'memory', 'graph', 'code'].forEach(k => {
+     'shop', 'memory', 'graph', 'code', 'learning'].forEach(k => {
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
@@ -6672,6 +6731,10 @@ vague | adj. 模糊的"></textarea>
     on('btnShopBack', () => show('list'));
     on('btnOpenShop', () => openShop());
 on('btnOpenGraph', () => openGraph());
+on('btnOpenLearning', () => openLearning());
+on('btnLearningBack', () => show('list'));
+on('btnLearningRefresh', () => loadLearning());
+on('learnRange', () => loadLearning());
 on('btnOpenCode', () => openCode());
 on('ghBindBtn', () => bindGithub());
 on('mmdBtn', () => {
@@ -7924,6 +7987,192 @@ async function paintMindmap(code) {
         '<pre class="mmd-raw"><code>' + escHtml(code) + '</code></pre>';
     }
   }, 1200);
+}
+
+
+/* ================================================================ 学习仪表盘
+ *
+ * 三块内容：趋势折线、掌握度分段条、弱点榜。
+ * 数据全在后端算好（db.learning_dashboard），前端只画。
+ */
+var learnState = { data: null, busy: false };
+
+function openLearning() {
+  show('learning');
+  loadLearning();
+}
+
+async function loadLearning() {
+  if (learnState.busy) return;
+  learnState.busy = true;
+  var sel = $('learnRange');
+  var days = sel ? parseInt(sel.value, 10) || 30 : 30;
+  try {
+    var d = await api('/api/learning?days=' + days);
+    if (!d || !d.ok) throw new Error((d && d.error) || '加载失败');
+    learnState.data = d;
+    renderLearning(d, days);
+  } catch (e) {
+    toast(String(e.message || e));
+  } finally {
+    learnState.busy = false;
+  }
+}
+
+function renderLearning(d, days) {
+  var ov = d.overview || {};
+  var lv = d.levels || {};
+  var all = lv.all || { mastered: 0, learning: 0, new: 0, total: 0 };
+
+  setText('learnStreak', d.streak || 0);
+  setText('learnDone', ov.reviewedToday || 0);
+  setText('learnAcc', (ov.accuracy || 0) + '%');
+  setText('learnDue', ov.due || 0);
+
+  // ---- 趋势
+  var trend = d.trend || [];
+  var sum = 0, days0 = 0;
+  trend.forEach(function (x) { sum += x.count; if (x.count > 0) days0++; });
+  setText('learnTrendSum',
+    days + ' 天共复习 ' + sum + ' 次 · 有 ' + days0 + ' 天在学');
+  drawTrend(trend);
+
+  // ---- 掌握度
+  setText('learnTotalNote', '共 ' + (all.total || 0) + ' 张卡片');
+  var bar = $('learnBar');
+  if (bar) {
+    if (!all.total) {
+      bar.innerHTML = '';
+      bar.parentNode.insertAdjacentHTML('afterbegin', '');
+    } else {
+      bar.innerHTML =
+        '<i class="m" style="width:' + (all.mastered * 100 / all.total) + '%"></i>' +
+        '<i class="l" style="width:' + (all.learning * 100 / all.total) + '%"></i>' +
+        '<i class="n" style="width:' + (all.new * 100 / all.total) + '%"></i>';
+    }
+  }
+
+  // ---- 方向拆解
+  var subj = $('learnSubj');
+  if (subj) {
+    var list = d.subjects || [];
+    if (!list.length) {
+      subj.innerHTML = '<div class="learn-empty">还没有卡片。去「记忆」里加几张，<br>或者发帖时用 AI 出题收录错题。</div>';
+    } else {
+      subj.innerHTML = list.map(function (x) {
+        return '<div class="learn-subj-row">' +
+          '<div class="learn-subj-top"><span>' + escHtml(x.name) + '</span>' +
+          '<span style="color:var(--muted,#7b8798)">' + x.mastered + ' / ' + x.total +
+          '（' + x.pct + '%）</span></div>' +
+          '<div class="learn-subj-bar"><i style="width:' + x.pct + '%"></i></div>' +
+          '</div>';
+      }).join('');
+    }
+  }
+
+  // ---- 弱点
+  var weak = $('learnWeak');
+  if (weak) {
+    var ws = d.weak || [];
+    if (!ws.length) {
+      weak.innerHTML = '<div class="learn-empty">还没有足够的数据。<br>' +
+        '同一张卡复习满 2 次后，正确率最低的会出现在这里。</div>';
+    } else {
+      var KIND = { word: '单词', text: '课文', flash: '错题' };
+      weak.innerHTML = ws.map(function (w) {
+        return '<div class="learn-weak-row">' +
+          '<span class="k">' + (KIND[w.kind] || w.kind) + '</span>' +
+          '<span class="lbl">' + escHtml(w.label) + '</span>' +
+          '<span style="color:var(--muted,#7b8798);font-size:12px">' +
+          w.correct + '/' + w.reviews + '</span>' +
+          '<span class="rate">' + w.rate + '%</span>' +
+          '</div>';
+      }).join('');
+    }
+  }
+}
+
+function setText(id, v) {
+  var el = $(id);
+  if (el) el.textContent = String(v);
+}
+
+function drawTrend(trend) {
+  var cv = $('learnChart');
+  if (!cv) return;
+  var wrap = cv.parentNode;
+  var dpr = window.devicePixelRatio || 1;
+  var W = Math.max(240, wrap.clientWidth);
+  var H = Math.max(90, wrap.clientHeight);
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  var ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  if (!trend.length) return;
+  var padL = 26, padR = 8, padT = 10, padB = 18;
+  var iw = W - padL - padR, ih = H - padT - padB;
+  var max = 1;
+  trend.forEach(function (x) { if (x.count > max) max = x.count; });
+
+  // 横向网格 + 纵轴刻度
+  ctx.font = '10px system-ui,-apple-system,sans-serif';
+  ctx.fillStyle = 'rgba(123,135,152,.85)';
+  ctx.textAlign = 'right';
+  for (var g = 0; g <= 2; g++) {
+    var y = padT + ih * g / 2;
+    ctx.strokeStyle = 'rgba(140,160,190,.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(W - padR, y);
+    ctx.stroke();
+    ctx.fillText(String(Math.round(max * (1 - g / 2))), padL - 4, y + 3);
+  }
+
+  function X(i) {
+    return padL + (trend.length === 1 ? iw / 2 : iw * i / (trend.length - 1));
+  }
+  function Y(v) { return padT + ih * (1 - v / max); }
+
+  // 面积
+  ctx.beginPath();
+  ctx.moveTo(X(0), Y(trend[0].count));
+  for (var i = 1; i < trend.length; i++) ctx.lineTo(X(i), Y(trend[i].count));
+  ctx.lineTo(X(trend.length - 1), padT + ih);
+  ctx.lineTo(X(0), padT + ih);
+  ctx.closePath();
+  var grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
+  grad.addColorStop(0, 'rgba(63,168,138,.28)');
+  grad.addColorStop(1, 'rgba(63,168,138,.02)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // 折线
+  ctx.beginPath();
+  ctx.moveTo(X(0), Y(trend[0].count));
+  for (var j = 1; j < trend.length; j++) ctx.lineTo(X(j), Y(trend[j].count));
+  ctx.strokeStyle = '#2f8f74';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // 有数据的日子点出来
+  trend.forEach(function (x, k) {
+    if (!x.count) return;
+    ctx.beginPath();
+    ctx.arc(X(k), Y(x.count), 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = '#2f8f74';
+    ctx.fill();
+  });
+
+  // 首尾日期
+  ctx.fillStyle = 'rgba(123,135,152,.85)';
+  ctx.textAlign = 'left';
+  ctx.fillText(trend[0].date.slice(5), padL, H - 5);
+  ctx.textAlign = 'right';
+  ctx.fillText(trend[trend.length - 1].date.slice(5), W - padR, H - 5);
 }
 
 async function openShop() {
