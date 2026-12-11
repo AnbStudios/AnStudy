@@ -2893,6 +2893,7 @@ vague | adj. 模糊的"></textarea>
 
   const NOTICE_TYPE = {
     mention: '提到了你', reply: '回复', like: '赞', task: '任务', system: '系统',
+    study: '学习提醒',
   };
 
   // ---------------------------------------------------------------- 采纳答案
@@ -3015,6 +3016,9 @@ vague | adj. 模糊的"></textarea>
           if (pid) openPost(pid);
         } else if (link === '#tasks') {
           openTasks();
+        } else if (link === 'memory') {
+          // 学习提醒点进来直接去复习，「记忆」视图自己会拉今日到期
+          if (typeof openMemory === 'function') openMemory();
         }
       };
     });

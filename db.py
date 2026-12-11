@@ -3539,3 +3539,93 @@ def learning_dashboard(uid, days=30):
         "streak": learning_streak(uid),
         "subjects": learning_subjects(uid),
     }
+
+
+# ================================================================ 学习提醒
+#
+# 到期的卡片主动出现在通知里，省得用户每天自己去翻。
+#
+# 幂等的关键：一天只发一条。判据是「今天有没有发过 type=study 且
+# text 里带今天日期的通知」。用日期做键而不是记忆状态，
+# 这样服务重启、多进程都不会重复发。
+
+STUDY_REMIND_TYPE = "study"
+
+
+def _due_counts(uid):
+    """三套卡片各自今天到期多少张"""
+    init()
+    conn = _connect()
+    now = int(time.time() * 1000)
+    out = {}
+    for key, table in (("word", "word_cards"), ("text", "text_cards"),
+                       ("flash", "flashcards")):
+        n = conn.execute(
+            "SELECT COUNT(*) FROM %s WHERE uid=? AND next_review_at<=?" % table,
+            (uid, now)).fetchone()[0]
+        out[key] = int(n or 0)
+    out["total"] = out["word"] + out["text"] + out["flash"]
+    return out
+
+
+def ensure_study_reminder(uid):
+    """
+    今天有到期卡片就发一条提醒，一天只发一次。
+
+    返回 (sent: bool, counts: dict)
+    """
+    import datetime as _dt
+    if not uid:
+        return False, {}
+    today = _dt.date.today().isoformat()
+    counts = _due_counts(uid)
+    if counts["total"] <= 0:
+        return False, counts
+
+    init()
+    conn = _connect()
+    # 单位是**秒**，不是毫秒。
+    # notifications.createdAt 存的是 int(time.time())，
+    # 而卡片表的 next_review_at 存的是毫秒（两套表用的不是同一个）。
+    # 这里按毫秒算过一版，createdAt >= day_start 恒为假，幂等就失效了 ——
+    # 每次调用都发一条新通知。
+    day_start = int(time.mktime(
+        _dt.datetime.combine(_dt.date.today(), _dt.time.min).timetuple()))
+    exist = conn.execute(
+        "SELECT 1 FROM notifications WHERE uid=? AND type=? AND createdAt>=?"
+        " LIMIT 1", (uid, STUDY_REMIND_TYPE, day_start)).fetchone()
+    if exist:
+        return False, counts
+
+    parts = []
+    if counts["word"]:
+        parts.append("单词 %d" % counts["word"])
+    if counts["text"]:
+        parts.append("课文 %d" % counts["text"])
+    if counts["flash"]:
+        parts.append("错题 %d" % counts["flash"])
+    detail = "、".join(parts)
+    text = "今天有 %d 张卡到期（%s），花几分钟过一遍？" % (counts["total"], detail)
+
+    nid = "n_" + secrets.token_hex(8)
+    with _write_lock:
+        conn.execute(
+            "INSERT INTO notifications (id, uid, type, fromUid, fromName, postId,"
+            " postTitle, replyId, text, link, readAt, createdAt)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,0,?)",
+            (nid, uid, STUDY_REMIND_TYPE, "", "", "", "", "",
+             text, "memory", int(time.time())))
+    return True, counts
+
+
+def due_summary(uid):
+    """
+    给顶栏小圆点用的轻量统计。不带任何写操作。
+    """
+    counts = _due_counts(uid)
+    return {
+        "word": counts["word"],
+        "text": counts["text"],
+        "flash": counts["flash"],
+        "due": counts["total"],
+    }

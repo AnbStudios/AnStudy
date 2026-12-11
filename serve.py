@@ -1168,10 +1168,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 limit = int(q.get("limit") or 50)
             except ValueError:
                 limit = 50
+            # 顺带检查一次学习提醒。
+            #
+            # 为什么放在这里：论坛是单进程常驻服务，没有 cron。
+            # 前端每次开页面都会拉通知，这就是天然的触发点。
+            # ensure_study_reminder 自带幂等（一天一条），重复调用没有副作用。
+            try:
+                db_mod.ensure_study_reminder(u["id"])
+            except Exception:
+                traceback.print_exc()
+                # 提醒失败不该影响通知列表本身
             return self._ok(
                 items=db_mod.list_notifications(u["id"], limit=limit,
                                                 only_unread=only),
-                unread=db_mod.unread_count(u["id"]))
+                unread=db_mod.unread_count(u["id"]),
+                due=db_mod.due_summary(u["id"]))
 
         if path == "/api/notifications/unread":
             u = self._need_user()
