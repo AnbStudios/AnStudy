@@ -149,7 +149,7 @@ print("\n--- B. 接口历史 ---")
 suffix = uuid.uuid4().hex[:8]
 name = "hist_" + suffix
 st, r = call("POST", "/api/auth/register",
-             {"name": name, "password": "pw123456", "email": name + "@e.com"})
+             {"name": name, "password": "pw123456", "phone": "13176629003"})
 if not r.get("ok"):
     st, r = call("POST", "/api/auth/login", {"name": name, "password": "pw123456"})
 tok = r.get("token")
@@ -239,7 +239,7 @@ check("删的是第一条", msgs[0]["content"] != q1, msgs[0]["content"][:20])
 # 别人删不了
 name2 = "hist2_" + suffix
 st, r = call("POST", "/api/auth/register",
-             {"name": name2, "password": "pw123456", "email": name2 + "@e.com"})
+             {"name": name2, "password": "pw123456", "phone": "13176629004"})
 tok2 = r.get("token")
 st, r = call("DELETE", "/api/chat/message?id=" + first_mid, token=tok2)
 check("别人删不了我的消息", st == 404, (st, r))

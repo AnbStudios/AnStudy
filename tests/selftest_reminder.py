@@ -181,7 +181,7 @@ check("只有未来到期的卡不发", sent2 is False, sent2)
 print("\n--- D. HTTP 接口 ---")
 
 st_r, res = call("POST", "/api/auth/register",
-                 {"name": NAME, "password": "pw123456", "email": NAME + "@e.com"})
+                 {"name": NAME, "password": "pw123456", "phone": "13199767002"})
 if st_r == 200 and res.get("ok"):
     TOK = res["token"]
     HTTP_UID = (res.get("user") or {}).get("id") or ""

@@ -81,7 +81,7 @@ print("\n--- B. 对话接口 ---")
 suffix = uuid.uuid4().hex[:8]
 name = "tut_" + suffix
 st, r = call("POST", "/api/auth/register",
-             {"name": name, "password": "pw123456", "email": name + "@e.com"})
+             {"name": name, "password": "pw123456", "phone": "13746221003"})
 if not r.get("ok"):
     st, r = call("POST", "/api/auth/login", {"name": name, "password": "pw123456"})
 tok = r.get("token")
@@ -145,7 +145,7 @@ else:
 # 别人看不到我的会话
 name2 = "tut2_" + suffix
 st, r = call("POST", "/api/auth/register",
-             {"name": name2, "password": "pw123456", "email": name2 + "@e.com"})
+             {"name": name2, "password": "pw123456", "phone": "13746221004"})
 tok2 = r.get("token")
 st, r = call("GET", "/api/chat/messages?id=" + sid, token=tok2)
 check("别人的会话打不开", st == 404, (st, r))

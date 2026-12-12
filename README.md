@@ -25,7 +25,7 @@ xxwz/
 ├── serve.py                HTTP server (routes, SSE, static files)
 ├── db.py                   SQLite data layer
 ├── accounts.py             accounts (JSON storage)
-├── oauth.py                OAuth login (GitHub / WeChat / QQ)
+├── oauth.py                OAuth login (GitHub)
 ├── forum.py                posts / replies
 ├── ai_*.py                 AI features (summary, quiz, tutor, guard)
 ├── attachments.py          attachment parsing

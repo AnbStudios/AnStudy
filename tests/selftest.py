@@ -67,17 +67,19 @@ def check(name, cond, extra=""):
 suffix = uuid.uuid4().hex[:8]
 name = "t_" + suffix
 pwd = "pw123456"
-email = suffix + "@example.com"
+# 注册走手机号：邮箱注册现在必须过验证码（需求），
+# 冒烟测试不该为此去建邮件通道。
+PHONE = "13182322000"
 
-st, r = call("POST", "/api/auth/register", {"name": name, "password": pwd, "email": email})
+st, r = call("POST", "/api/auth/register", {"name": name, "password": pwd, "phone": PHONE})
 check("register", st == 200 and r.get("ok"), (st, r))
 tok = r.get("token")
 
 st, r = call("POST", "/api/auth/login", {"name": name, "password": pwd})
 check("login by name", st == 200 and r.get("ok"), (st, r))
 tok = r.get("token")
-st, r = call("POST", "/api/auth/login", {"name": email, "password": pwd})
-check("login by email", st == 200 and r.get("ok"), (st, r))
+st, r = call("POST", "/api/auth/login", {"name": PHONE, "password": pwd})
+check("login by phone", st == 200 and r.get("ok"), (st, r))
 
 st, r = call("GET", "/api/auth/me", token=tok)
 check("me", st == 200 and r.get("user", {}).get("name") == name, (st, r))
@@ -142,7 +144,11 @@ st, r = call("GET", "/api/post?id=" + pid)
 check("post gone", st == 404, st)
 
 # 手机号注册 + 用手机号登录
-phone = "139" + "".join(str((suffix * 2)[i % len(suffix)]) if (suffix * 2)[i % len(suffix)].isdigit() else "7" for i in range(8))
+# 手机号必须是 11 位（PHONE_RE = ^1[3-9]\d{9}$）。
+# 原来在 11 位前缀后又拼了 8 位，成了 19 位。
+phone = "139" + "".join(str((suffix * 2)[i % len(suffix)])
+                        if (suffix * 2)[i % len(suffix)].isdigit() else "7"
+                        for i in range(8))
 st, r = call("POST", "/api/auth/register", {"name": "p_" + suffix, "password": pwd, "phone": phone})
 check("register by phone", st == 200 and r.get("ok"), (st, r))
 if r.get("ok"):

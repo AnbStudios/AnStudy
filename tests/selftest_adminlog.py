@@ -167,7 +167,7 @@ S = uuid.uuid4().hex[:6]
 NAME = "lgt_" + S
 st, r = call("POST", "/api/auth/register",
              {"name": NAME, "password": "pw123456",
-              "email": NAME + "@e.com", "handle": "lg" + S})
+              "phone": "13300172002", "handle": "lg" + S})
 TOK = r.get("token")
 check("注册普通测试账号", bool(TOK), r)
 

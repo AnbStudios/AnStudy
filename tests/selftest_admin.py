@@ -74,7 +74,7 @@ try:
 
     # 普通用户
     st, r = call("POST", "/api/auth/register",
-                 {"name": "n_" + suffix, "password": "pw123456", "email": "n" + suffix + "@e.com"})
+                 {"name": "n_" + suffix, "password": "pw123456", "phone": "13176346004"})
     check("register normal user", st == 200 and r.get("ok"), (st, r))
     tok = r.get("token")
     check("normal user has no role", (r.get("user", {}).get("role") or "") == "", r.get("user"))
@@ -88,7 +88,7 @@ try:
 
     # 临时站长
     st, r = call("POST", "/api/auth/register",
-                 {"name": OWNER, "password": PWD, "email": OWNER + "@e.com"})
+                 {"name": OWNER, "password": PWD, "phone": "13176346005"})
     check("register temp owner", st == 200 and r.get("ok"), (st, r))
     owner_tok = r.get("token")
     set_admins({"owner": OWNER, "names": [OWNER]})
@@ -153,7 +153,7 @@ try:
 
     # 删账号 / 不能删站长
     st, r = call("POST", "/api/auth/register",
-                 {"name": "d_" + suffix, "password": "pw123456", "email": "d" + suffix + "@e.com"})
+                 {"name": "d_" + suffix, "password": "pw123456", "phone": "13176346006"})
     victim = r.get("user", {}).get("id")
     st, r = call("POST", "/api/admin/unlock", {"key": acct.load_owner_key()}, token=owner_tok)
     adm2 = r.get("adminToken")

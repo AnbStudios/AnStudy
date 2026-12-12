@@ -41,7 +41,10 @@ db.touch_session(real_sid, "我的真实对话")
 # ---- 造一个测试账号 + 它的对话
 suffix = uuid.uuid4().hex[:8]
 name = "t_" + suffix
-res = acct.register(name, "pw123456", "t_" + suffix + "@e.com")
+# 邮箱注册需要验证码（需求），测试改用手机号。
+# 手机号必须 11 位且 1[3-9] 开头。
+res = acct.register(name, "pw123456",
+                    phone="139" + str(abs(hash(suffix)) % 100000000).zfill(8))
 print("注册测试账号:", res.get("ok"), name)
 users = acct.load_users()
 test_uid = [uid for uid, u in users.items() if u.get("name") == name][0]

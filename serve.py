@@ -819,6 +819,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False, ("本地 AI 不可用：Ollama 没启动，或者模型没装。可以先切到「GLM 云端」继续用。")
         return False, "还没有配置智谱 API Key，请站长在后台「AI 设置」里填写"
 
+    def _need_user_or_half(self, body):
+        """
+        认正式 token，也认半令牌（2FA 登录中间态）。
+
+        为什么 2FA 绑定接口要接受半令牌：
+        邮箱注册的人第一次登录只拿到 halfToken，如果绑定接口要求
+        正式 token，他就永远绑不上 —— 死锁。
+        半令牌代表「密码已经验过」，绑 2FA 正好需要这个授权级别。
+        """
+        u = self._user()
+        if u:
+            return u
+        ht = (body or {}).get("halfToken") or ""
+        uid = acct.resolve_half(ht)
+        if not uid:
+            return None
+        users = acct.load_users()
+        return users.get(uid)
+
     def _site_base(self):
         """
         站点对外地址，用来拼 OAuth 的 redirect_uri。
@@ -1178,6 +1197,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._ok(**db_mod.learning_dashboard(u["id"], days))
 
         # ---------------------------------------------------------- OAuth
+        if path == "/api/me/2fa":
+            u = self._need_user()
+            if not u:
+                return None
+            return self._ok(**acct.totp_state(u["id"]))
+
         if path == "/api/oauth/providers":
             # 前端靠这个决定显示哪几个第三方按钮。
             # 没配的平台不显示 —— 点了只会报错，不如不露出来。
@@ -1840,6 +1865,67 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             res["streak"] = db_mod.daily_streak(u["id"])
             return self._ok(**res)
 
+        if path == "/api/auth/emailcode":
+            # 发验证码。不需要登录 —— 注册页还没账号。
+            # 频率限制在 accounts.send_email_code 里（60 秒一次），
+            # 这里不再重复实现一遍。
+            res = acct.send_email_code(body.get("email", ""),
+                                       body.get("purpose", "register"))
+            if not res.get("ok"):
+                return self._err(res.get("error") or "发送失败")
+            out = {"hint": res.get("hint")}
+            if res.get("devCode"):
+                out["devCode"] = res["devCode"]
+            if res.get("warn"):
+                out["warn"] = res["warn"]
+            return self._ok(**out)
+
+        if path == "/api/auth/login2fa":
+            res = acct.login_2fa(body.get("halfToken", ""),
+                                 body.get("code", ""))
+            if not res.get("ok"):
+                # 带上 halfToken 让前端能继续重试，不用重新登录。
+                # _err 只接受 (msg, code)，所以这里手工拼 JSON。
+                out = {"ok": False, "error": res.get("error") or "验证码错误"}
+                if res.get("halfToken"):
+                    out["halfToken"] = res["halfToken"]
+                return self._json(out, 401)
+            out = {"token": res["token"], "user": public_user(res["user"])}
+            if res.get("usedRecovery"):
+                out["usedRecovery"] = True
+                out["recoveryLeft"] = res.get("recoveryLeft")
+            return self._ok(**out)
+
+        if path == "/api/me/2fa/enroll":
+            u = self._need_user_or_half(body)
+            if not u:
+                return self._err("请先登录", 401)
+            info, err = acct.totp_enroll(u["id"])
+            if not info:
+                return self._err(err or "无法开始绑定")
+            return self._ok(**info)
+
+        if path == "/api/me/2fa/confirm":
+            u = self._need_user_or_half(body)
+            if not u:
+                return self._err("请先登录", 401)
+            res = acct.totp_confirm(u["id"], body.get("code", ""))
+            if not res.get("ok"):
+                return self._err(res.get("error") or "确认失败")
+            # 一并把正式 token 发下来：用户刚输对一次码，
+            # 那就是完整的双因子验证，不该再让他登一次。
+            return self._ok(recoveryCodes=res["recoveryCodes"],
+                            token=res.get("token", ""))
+
+        if path == "/api/me/2fa/disable":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, err = acct.totp_disable(u["id"], body.get("code", ""))
+            if not ok:
+                return self._err(err or "关闭失败")
+            return self._ok(state=acct.totp_state(u["id"]))
+
         if path == "/api/oauth/bind":
             # 用挂起的第三方身份建号
             ptok = body.get("bindToken", "")
@@ -1874,10 +1960,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/auth/register":
             res = acct.register(body.get("name", ""), body.get("password", ""),
                                 body.get("email", ""), body.get("phone", ""),
-                                body.get("handle", ""))
+                                body.get("handle", ""),
+                                body.get("emailCode", ""))
             if not res.get("ok"):
                 return self._err(res.get("error") or "注册失败")
-            return self._ok(token=res["token"], user=public_user(res["user"]))
+            return self._ok(token=res["token"],
+                            user=public_user(res["user"]),
+                            mustEnroll2FA=bool(res.get("mustEnroll2FA")))
 
         if path == "/api/auth/checkhandle":
             # 不登录也能查：注册页要边输边提示
@@ -1907,6 +1996,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if path == "/api/auth/login":
             res = acct.login(body.get("name", ""), body.get("password", ""))
+            # 需要 2FA 时返回 200 而不是 401：
+            # 密码是对的，只是还差一步。401 会让前端当成「登录失败」清表单。
+            if res.get("need2fa"):
+                return self._ok(
+                    need2fa=True,
+                    halfToken=res.get("halfToken"),
+                    name=res.get("name"),
+                    mustEnroll=bool(res.get("mustEnroll")),
+                    hint=res.get("error") or "请输入两步验证码")
             if not res.get("ok"):
                 return self._err(res.get("error") or "登录失败", 401)
             return self._ok(token=res["token"], user=public_user(res["user"]))

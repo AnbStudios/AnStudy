@@ -196,7 +196,7 @@ S = uuid.uuid4().hex[:6]
 NAME = "st_" + S
 st, reg = call("POST", "/api/auth/register",
                {"name": NAME, "password": "pw123456",
-                "email": NAME + "@e.com", "handle": "st" + S})
+                "phone": "13380818002", "handle": "st" + S})
 TOK = reg.get("token")
 
 if not TOK:

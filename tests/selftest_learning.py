@@ -168,7 +168,7 @@ print("\n--- E. HTTP 接口 ---")
 # 所以必须走 HTTP 注册，拿服务端签发的那一个。
 st_r, res = call("POST", "/api/auth/register",
                  {"name": NAME, "password": "pw123456",
-                  "email": NAME + "@e.com"})
+                  "phone": "13135180002"})
 if st_r == 200 and res.get("ok"):
     TOK = res["token"]
     REAL_UID = (res.get("user") or {}).get("id") or UID

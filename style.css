@@ -1671,6 +1671,143 @@
   #view-insights .ins-kpi b { font-size: 23px; }
 }
 
+/* ---- 两步验证 ----
+   输入框用等宽大字号：验证码是数字串，大字+字距才有「够得到」的感觉，
+   跟输密码的视觉区分开。 */
+
+.twofa-code-row { margin: 6px 0 4px; }
+
+.twofa-code {
+  width: 100%;
+  text-align: center;
+  font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+  font-size: 28px;
+  letter-spacing: 10px;
+  padding: 12px 8px 12px 18px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .62);
+  color: var(--ink);
+  transition: border-color .15s, box-shadow .15s;
+}
+.twofa-code:focus {
+  outline: none;
+  border-color: rgba(70, 140, 255, .55);
+  box-shadow: 0 0 0 3px rgba(70, 140, 255, .13);
+}
+.twofa-code::placeholder {
+  color: var(--ink-faint);
+  letter-spacing: 8px;
+}
+
+/* ---- 验证码发送行 ---- */
+.codeRow {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.codeRow input {
+  flex: 1 1 auto;
+  font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+  letter-spacing: 4px;
+  text-align: center;
+}
+.codeRow .btn-tiny {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, .5);
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+.codeRow .btn-tiny:hover:not(:disabled) {
+  background: rgba(70, 140, 255, .1);
+  border-color: rgba(70, 140, 255, .35);
+  color: var(--ink);
+}
+.codeRow .btn-tiny:disabled { opacity: .55; cursor: default; }
+
+/* ---- 绑定页：二维码 + 手动密钥 ---- */
+.enroll-box {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: 4px 0 16px;
+  padding: 14px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .5);
+  border: 1px solid var(--line);
+}
+.enroll-qr {
+  flex: 0 0 auto;
+  width: 168px;
+  height: 168px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.qr-svg { display: block; }
+.enroll-loading {
+  font-size: 12px;
+  color: var(--ink-faint);
+  text-align: center;
+  padding: 0 10px;
+  line-height: 1.6;
+}
+.enroll-manual {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.enroll-label {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  margin-bottom: 6px;
+}
+.enroll-secret {
+  display: block;
+  font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.8;
+  letter-spacing: 1px;
+  color: var(--ink);
+  word-break: break-all;
+  margin-bottom: 8px;
+  user-select: all;
+}
+
+/* ---- 恢复码网格 ---- */
+.recovery-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+.recovery-grid code {
+  font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 1.5px;
+  text-align: center;
+  padding: 9px 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .62);
+  border: 1px dashed var(--line);
+  color: var(--ink);
+  user-select: all;
+}
+
+@media (max-width: 480px) {
+  .enroll-box { flex-direction: column; }
+  .enroll-qr { width: 148px; height: 148px; }
+  .recovery-grid { grid-template-columns: 1fr; }
+  .twofa-code { font-size: 24px; letter-spacing: 8px; }
+}
+
 /* ---- 第三方登录 ----
    三个按钮用各自品牌色做边框，图标是内联 SVG ——
    不引外部图标字体，也不加载远程图片。 */
@@ -1696,7 +1833,9 @@
 
 .oauth-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* 列数跟着按钮数走。写死 3 列的话，只剩一个平台时
+     右边会空出两格，看起来像加载失败。 */
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
 }
 
@@ -1729,18 +1868,6 @@
 .oauth-btn.oa-github:hover {
   background: #24292f;
   border-color: #24292f;
-  color: #fff;
-}
-/* 微信：品牌绿 #07c160 */
-.oauth-btn.oa-wechat:hover {
-  background: #07c160;
-  border-color: #07c160;
-  color: #fff;
-}
-/* QQ：品牌蓝 #12b7f5 */
-.oauth-btn.oa-qq:hover {
-  background: #12b7f5;
-  border-color: #12b7f5;
   color: #fff;
 }
 

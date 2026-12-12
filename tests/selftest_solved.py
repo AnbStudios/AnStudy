@@ -102,10 +102,10 @@ S = uuid.uuid4().hex[:6]
 NA, NB = "soA_" + S, "soB_" + S
 st, ra = call("POST", "/api/auth/register",
               {"name": NA, "password": "pw123456",
-               "email": NA + "@e.com", "handle": "soa" + S})
+               "phone": "13916176003", "handle": "soa" + S})
 st, rb = call("POST", "/api/auth/register",
               {"name": NB, "password": "pw123456",
-               "email": NB + "@e.com", "handle": "sob" + S})
+               "phone": "13916176004", "handle": "sob" + S})
 TA, TB = ra.get("token"), rb.get("token")
 check("注册两个账号", bool(TA) and bool(TB), (bool(TA), bool(TB)))
 

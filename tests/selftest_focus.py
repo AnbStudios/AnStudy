@@ -190,7 +190,7 @@ S = uuid.uuid4().hex[:6]
 NAME = "pt_" + S
 st, r = call("POST", "/api/auth/register",
              {"name": NAME, "password": "pw123456",
-              "email": NAME + "@e.com", "handle": "pt" + S})
+              "phone": "13425262002", "handle": "pt" + S})
 TOK = r.get("token")
 check("注册测试账号", bool(TOK), r)
 

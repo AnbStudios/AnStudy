@@ -164,10 +164,10 @@ print("\n--- G. 接口实测 ---")
 S = uuid.uuid4().hex[:6]
 A, B = "fx_a_" + S, "fx_b_" + S
 st, ra = call("POST", "/api/auth/register", {
-    "name": A, "password": "pw123456", "email": A + "@e.com", "handle": "fxa" + S})
+    "name": A, "password": "pw123456", "phone": "13765692003", "handle": "fxa" + S})
 TA = ra.get("token")
 st, rb = call("POST", "/api/auth/register", {
-    "name": B, "password": "pw123456", "email": B + "@e.com", "handle": "fxb" + S})
+    "name": B, "password": "pw123456", "phone": "13765692004", "handle": "fxb" + S})
 TB = rb.get("token")
 check("注册两个测试号", bool(TA and TB))
 

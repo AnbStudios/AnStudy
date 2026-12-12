@@ -116,7 +116,7 @@ try:
 
     # ---- 走 HTTP：验证「第二次不调模型」
     st, r = call("POST", "/api/auth/register",
-                 {"name": "aic_" + suffix, "password": "pw123456", "email": "aic" + suffix + "@e.com"})
+                 {"name": "aic_" + suffix, "password": "pw123456", "phone": "13354525002"})
     check("register", st == 200 and r.get("ok"), (st, r))
     tok = r.get("token")
 

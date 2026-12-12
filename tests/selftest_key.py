@@ -69,7 +69,7 @@ try:
 
     # 用临时站长账号（密码已知）
     st, r = call("POST", "/api/auth/register",
-                 {"name": "key_owner", "password": "pw123456", "email": "key_owner@e.com"})
+                 {"name": "key_owner", "password": "pw123456", "phone": "13846172003"})
     if not r.get("ok"):
         st, r = call("POST", "/api/auth/login", {"name": "key_owner", "password": "pw123456"})
     tok = r.get("token")
@@ -142,7 +142,7 @@ try:
 
     # 普通用户不能改
     st, r = call("POST", "/api/auth/register",
-                 {"name": "key_user", "password": "pw123456", "email": "key_user@e.com"})
+                 {"name": "key_user", "password": "pw123456", "phone": "13846172004"})
     if not r.get("ok"):
         st, r = call("POST", "/api/auth/login", {"name": "key_user", "password": "pw123456"})
     utok = r.get("token")

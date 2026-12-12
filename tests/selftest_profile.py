@@ -71,7 +71,7 @@ S = uuid.uuid4().hex[:6]
 NAME = "prof_" + S
 creds = []
 st, r = call("POST", "/api/auth/register",
-             {"name": NAME, "password": "pw123456", "email": NAME + "@e.com",
+             {"name": NAME, "password": "pw123456", "phone": "13788880003",
               "handle": "prof" + S})
 TOK = r.get("token")
 creds.append(NAME)
@@ -85,7 +85,7 @@ ORIG_HANDLE = (r.get("user") or {}).get("handle")
 TAKEN = "taken_" + S
 st2, r2 = call("POST", "/api/auth/register",
                {"name": TAKEN, "password": "pw123456",
-                "email": TAKEN + "@e.com", "handle": "tkn" + S})
+                "phone": "13788880004", "handle": "tkn" + S})
 creds.append(TAKEN)
 
 # ============================================================ A. 资料字段

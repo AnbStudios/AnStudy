@@ -88,7 +88,7 @@ S = uuid.uuid4().hex[:6]
 NAME = "ait_" + S
 st, r, _ = call("POST", "/api/auth/register",
                 {"name": NAME, "password": "pw123456",
-                 "email": NAME + "@e.com", "handle": "ait" + S})
+                 "phone": "13709913002", "handle": "ait" + S})
 TOK = r.get("token")
 check("注册测试账号", bool(TOK), r)
 

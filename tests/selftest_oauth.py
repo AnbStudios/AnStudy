@@ -120,7 +120,7 @@ check("过期 token 被拒", oauth.peek_pending(tok2) is None)
 # ============================================================ C. 授权 URL
 print("\n--- C. 授权 URL ---")
 
-for p in ("github", "wechat", "qq"):
+for p in ("github",):
     u, err = oauth.authorize_url(p, "https://example.com")
     check("%s 生成 URL" % p, bool(u) and not err, err)
     check("%s 带 state" % p, "state=" in (u or ""), "缺 state")
@@ -130,12 +130,9 @@ u, _ = oauth.authorize_url("github", "https://example.com")
 check("GitHub 带 client_id", "client_id=" in u, u[:80])
 check("GitHub 带 scope", "scope=" in u, u[:80])
 
-u, _ = oauth.authorize_url("wechat", "https://example.com")
-check("微信 URL 以 #wechat_redirect 结尾",
-      u.endswith("#wechat_redirect"), u[-30:])
-
-u, _ = oauth.authorize_url("qq", "https://example.com")
-check("QQ 带 response_type=code", "response_type=code" in u, u[:90])
+check("微信 / QQ 已移除",
+      oauth.authorize_url("wechat")[0] is None and
+      oauth.authorize_url("qq")[0] is None, "仍有残留")
 
 bad, err = oauth.authorize_url("weibo", "https://example.com")
 check("不支持的平台返回错误", bad is None and bool(err), (bad, err))
@@ -160,41 +157,37 @@ try:
     except Exception:
         old_conf = None
 
-    write_conf({"baseUrl": "", "github": {"clientId": "", "clientSecret": ""},
-                "wechat": {"appId": "", "appSecret": ""},
-                "qq": {"appId": "", "appKey": ""}})
+    write_conf({"baseUrl": "", "github": {"clientId": "", "clientSecret": ""}})
     check("全空时不启用任何平台", oauth.enabled_providers() == [],
           oauth.enabled_providers())
 
     write_conf({"baseUrl": "",
-                "github": {"clientId": "abc", "clientSecret": "xyz"},
-                "wechat": {"appId": "", "appSecret": ""},
-                "qq": {"appId": "", "appKey": ""}})
-    check("只配 GitHub 只启用它", oauth.enabled_providers() == ["github"],
+                "github": {"clientId": "abc", "clientSecret": "xyz"}})
+    check("配好 GitHub 就启用它", oauth.enabled_providers() == ["github"],
           oauth.enabled_providers())
 
+    # 只填一半不算配好
+    write_conf({"baseUrl": "",
+                "github": {"clientId": "abc", "clientSecret": ""}})
+    check("只填 clientId 不启用", "github" not in oauth.enabled_providers(),
+          oauth.enabled_providers())
+
+    # 老配置里的 wechat/qq 必须被丢掉
     write_conf({"baseUrl": "",
                 "github": {"clientId": "abc", "clientSecret": "xyz"},
                 "wechat": {"appId": "wx", "appSecret": "sec"},
                 "qq": {"appId": "q", "appKey": "k"}})
-    en = oauth.enabled_providers()
-    check("三个都配了都启用", set(en) == {"github", "wechat", "qq"}, en)
-
-    # 只填一半不算配好
-    write_conf({"baseUrl": "",
-                "github": {"clientId": "abc", "clientSecret": ""},
-                "wechat": {"appId": "", "appSecret": ""},
-                "qq": {"appId": "", "appKey": ""}})
-    check("只填 clientId 不启用", "github" not in oauth.enabled_providers(),
-          oauth.enabled_providers())
+    got = oauth.load()
+    check("老配置里的 wechat 被丢弃", "wechat" not in got, list(got.keys()))
+    check("老配置里的 qq 被丢弃", "qq" not in got, list(got.keys()))
 finally:
     if old_conf is not None:
         oauth.save(old_conf)
 
 check("配置有 baseUrl 字段", "baseUrl" in oauth.load())
 check("配置有 github 段", "github" in oauth.load())
-check("配置有 wechat 段", "wechat" in oauth.load())
-check("配置有 qq 段", "qq" in oauth.load())
+check("配置没有 wechat 段", "wechat" not in oauth.load())
+check("配置没有 qq 段", "qq" not in oauth.load())
 
 # ============================================================ E. 建号校验
 print("\n--- E. 建号校验 ---")
@@ -291,9 +284,9 @@ def get(path):
 
 st, d = get("/api/oauth/providers")
 check("providers 200", st == 200 and d.get("ok"), (st, d.get("error")))
-check("providers 有 all 列表", len(d.get("all") or []) == 3, d.get("all"))
+check("providers 有 all 列表", len(d.get("all") or []) == 1, d.get("all"))
 names = {p["id"] for p in (d.get("all") or [])}
-check("三个平台都在", names == {"github", "wechat", "qq"}, names)
+check("只有 GitHub", names == {"github"}, names)
 
 # start 应该 302
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -302,7 +295,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 opener = urllib.request.build_opener(NoRedirect)
-for p in ("github", "wechat", "qq"):
+for p in ("github",):
     try:
         with opener.open(BASE + "/api/oauth/%s/start" % p, timeout=20) as r:
             code = r.status
@@ -316,7 +309,7 @@ for p in ("github", "wechat", "qq"):
                                  "graph.qq.com")), loc[:80])
 
 # 坏 state 回调必须被拒
-for p in ("github", "wechat", "qq"):
+for p in ("github",):
     try:
         with opener.open(
                 BASE + "/api/oauth/%s/callback?code=x&state=bogus" % p,
@@ -382,13 +375,14 @@ check("处理 oauth_bind", "oauth_bind" in JS)
 check("处理 oauth_error", "oauth_error" in JS)
 check("抹掉地址栏参数", "replaceState" in JS)
 check("boot 里调用了回调处理", "handleOAuthReturn()" in JS)
-check("三个平台图标都在",
-      all(k in JS for k in ("github:", "wechat:", "qq:")), "缺图标")
+check("GitHub 图标在", "github:" in JS, "缺图标")
+check("微信图标已删", "wechat:" not in JS, "还有残留")
+check("QQ 图标已删", "qq:" not in JS, "还有残留")
 
 check("有 .oauth-btn 样式", ".oauth-btn" in HTML)
 check("GitHub 品牌色", ".oa-github" in HTML)
-check("微信品牌色", ".oa-wechat" in HTML)
-check("QQ 品牌色", ".oa-qq" in HTML)
+check("微信样式已删", ".oa-wechat" not in HTML, "还有残留")
+check("QQ 样式已删", ".oa-qq" not in HTML, "还有残留")
 check("有补充资料说明样式", ".bind-who" in HTML)
 check("JS 括号平衡", JS.count("{") == JS.count("}"))
 check("CSS 括号平衡", HTML.count("{") == HTML.count("}"))

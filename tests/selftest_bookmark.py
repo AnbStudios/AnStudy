@@ -109,7 +109,7 @@ S = uuid.uuid4().hex[:6]
 NAME = "bmr_" + S
 st, r = call("POST", "/api/auth/register",
              {"name": NAME, "password": "pw123456",
-              "email": NAME + "@e.com", "handle": "bmr" + S})
+              "phone": "13872241003", "handle": "bmr" + S})
 TOK = r.get("token")
 check("注册测试账号", bool(TOK), r)
 
@@ -179,7 +179,7 @@ S2 = uuid.uuid4().hex[:6]
 NAME2 = "bmr2_" + S2
 st, r2 = call("POST", "/api/auth/register",
               {"name": NAME2, "password": "pw123456",
-               "email": NAME2 + "@e.com", "handle": "bmr2" + S2})
+               "phone": "13872241004", "handle": "bmr2" + S2})
 TOK2 = r2.get("token")
 st, r = call("GET", "/api/me/bookmarks", None, TOK2)
 check("别人看不到我的收藏", st == 200 and (r.get("total") or 0) == 0, r.get("total"))

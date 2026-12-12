@@ -216,20 +216,18 @@ Authorization: Bearer <token>
 {
   "ok": true,
   "providers": [{"id": "github", "name": "GitHub"}],
-  "all": [{"id": "github", "name": "GitHub"},
-          {"id": "wechat", "name": "微信"},
-          {"id": "qq", "name": "QQ"}]
+  "all": [{"id": "github", "name": "GitHub"}]
 }
 ```
 
 `providers` 只含已填 key 的平台 —— 前端按它决定显示哪几个按钮。
 `all` 是全部支持的平台。
 
-### `GET /api/oauth/<provider>/start`
+### `GET /api/oauth/github/start`
 
-`302` 跳转到平台授权页。`provider` 取 `github` / `wechat` / `qq`。
+`302` 跳转到平台授权页。`provider` 目前只支持 `github`。
 
-### `GET /api/oauth/<provider>/callback`
+### `GET /api/oauth/github/callback`
 
 平台回调。三种结局都是 `302`：
 

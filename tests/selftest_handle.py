@@ -76,8 +76,15 @@ S = uuid.uuid4().hex[:8]
 creds = []
 
 
+_mk_seq = [0]
+
+
 def mkuser(name, handle=None):
-    body = {"name": name, "password": "pw123456", "email": name + "@e.com"}
+    # 手机号必须唯一 —— 同一个号第二次注册会被拒。
+    # mkuser 在一次运行里被调用十几次，所以每次递增。
+    _mk_seq[0] += 1
+    phone = "136%08d" % (_mk_seq[0] + int(S[:4], 16) % 100000)
+    body = {"name": name, "password": "pw123456", "phone": phone}
     if handle is not None:
         body["handle"] = handle
     st, r = call("POST", "/api/auth/register", body)

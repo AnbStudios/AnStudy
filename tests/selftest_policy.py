@@ -68,7 +68,7 @@ def check(name, cond, extra=""):
 
 suffix = uuid.uuid4().hex[:8]
 st, r = call("POST", "/api/auth/register",
-             {"name": "pol_" + suffix, "password": "pw123456", "email": suffix + "@example.com"})
+             {"name": "pol_" + suffix, "password": "pw123456", "phone": "13654785002"})
 check("register", st == 200 and r.get("ok"), (st, r))
 tok = r.get("token")
 

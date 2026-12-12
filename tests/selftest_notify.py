@@ -56,10 +56,10 @@ B = "nt_b_" + S
 
 # ============================================================ 准备账号
 st, ra = call("POST", "/api/auth/register", {
-    "name": A, "password": "pw123456", "email": A + "@e.com", "handle": "nta" + S})
+    "name": A, "password": "pw123456", "phone": "13843048003", "handle": "nta" + S})
 TA = ra.get("token")
 st, rb = call("POST", "/api/auth/register", {
-    "name": B, "password": "pw123456", "email": B + "@e.com", "handle": "ntb" + S})
+    "name": B, "password": "pw123456", "phone": "13843048004", "handle": "ntb" + S})
 TB = rb.get("token")
 check("两个账号注册成功", bool(TA and TB), (ra.get("error"), rb.get("error")))
 

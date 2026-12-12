@@ -78,7 +78,7 @@ def make_mp4(size=4096):
 
 suffix = uuid.uuid4().hex[:8]
 st, r = call("POST", "/api/auth/register",
-             {"name": "vid_" + suffix, "password": "pw123456", "email": "vid" + suffix + "@e.com"})
+             {"name": "vid_" + suffix, "password": "pw123456", "phone": "13801162002"})
 check("register", st == 200 and r.get("ok"), (st, r))
 tok = r.get("token")
 

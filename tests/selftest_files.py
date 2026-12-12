@@ -96,7 +96,7 @@ NAME = "fl_" + S
 db.init()
 st, r, _ = call("POST", "/api/auth/register",
                 {"name": NAME, "password": "pw123456",
-                 "email": NAME + "@e.com", "handle": "fl" + S})
+                 "phone": "13322727002", "handle": "fl" + S})
 TOK = r.get("token")
 check("注册测试账号", bool(TOK), r)
 

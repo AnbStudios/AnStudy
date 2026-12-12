@@ -70,19 +70,19 @@ suffix = uuid.uuid4().hex[:6]
 
 # 带「玩」的名字注册失败
 st, r = call("POST", "/api/auth/register",
-             {"name": "玩游戏的" + suffix, "password": "pw123456", "email": "w" + suffix + "@e.com"})
+             {"name": "玩游戏的" + suffix, "password": "pw123456", "phone": "13384296004"})
 check("注册被拒（含「玩」）", st == 400 and not r.get("ok"), (st, r))
 check("错误信息说明了原因", "游戏娱乐" in (r.get("error") or ""), r.get("error"))
 
 # 英文游戏词也拒
 st, r = call("POST", "/api/auth/register",
-             {"name": "game" + suffix, "password": "pw123456", "email": "g" + suffix + "@e.com"})
+             {"name": "game" + suffix, "password": "pw123456", "phone": "13384296005"})
 check("注册被拒（含 game）", st == 400, (st, r))
 
 # 正常名字能注册
 good = "学习" + suffix
 st, r = call("POST", "/api/auth/register",
-             {"name": good, "password": "pw123456", "email": "ok" + suffix + "@e.com"})
+             {"name": good, "password": "pw123456", "phone": "13384296006"})
 check("正常用户名可注册", st == 200 and r.get("ok"), (st, r))
 tok = r.get("token")
 
