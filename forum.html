@@ -6,7 +6,6 @@
 <title>AnStudy · 学习论坛</title>
 <!-- KaTeX：本地自托管，离线可用。defer 加载，不阻塞首屏 -->
 <link rel="stylesheet" href="/vendor/katex/katex.min.css" media="print" onload="this.media='all'">
-<script defer src="/liquid-glass.js"></script>
 <script defer src="/vendor/katex/katex.min.js" onload="window.dispatchEvent(new Event('katexready'))"></script>
 <!-- 代码高亮：本地内置，离线可用；36 种语言 -->
 <script defer src="/vendor/highlight/highlight.min.js" onload="window.dispatchEvent(new Event('hljsready'))"></script>
@@ -29,9 +28,6 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <!-- 液态玻璃层。默认不挂载 —— 只有在设置里打开才会初始化。
-       它是 WebGL2，拿不到就整层不加载，登录页照常是 CSS 玻璃。 -->
-  <canvas id="liquidGlassCanvas" aria-hidden="true"></canvas>
 
 <div id="app">
   <header class="topbar">
@@ -1348,15 +1344,7 @@ vague | adj. 模糊的"></textarea>
         </div>
         <label class="switch"><input type="checkbox" id="swReduceMotion"><span></span></label>
       </div>
-      <div class="set-row">
-        <div>
-          <div class="set-t">液态玻璃登录页</div>
-          <div class="set-d">
-            WebGL2 实时折射。效果显眼，但低端设备会掉帧 —— 拿不准就关着。
-          </div>
-        </div>
-        <label class="switch"><input type="checkbox" id="swLiquidGlass"><span></span></label>
-      </div>
+
       <div class="set-row">
         <div>
           <div class="set-t">紧凑模式</div>
@@ -2023,8 +2011,6 @@ vague | adj. 模糊的"></textarea>
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
-    // 液态玻璃只在登录页挂载 —— 别的页面开着它白白占 GPU
-    try { refreshLiquidForView(v); } catch (e) {}
     // 洞察页要满宽。#app 上有 max-width（不同断点 1000~1480），
     // 仪表盘挤在中间那一窄条里，左右全是留白，很难看。
     // 加个类把限制解掉，离开时再摘掉 —— 不影响别的页面。
@@ -3272,147 +3258,6 @@ vague | adj. 模糊的"></textarea>
         loadInbox(); refreshBell();
       };
     });
-  }
-
-  // ---------------------------------------------------------------- 液态玻璃
-  //
-  // 一块贴着登录卡片的 WebGL 玻璃。它折射的是自己生成的报纸纹理，
-  // 不是真实页面内容 —— WebGL 拿不到 DOM 的像素。
-  //
-  // 为什么值得要这个效果：
-  //   CSS 的 backdrop-filter 只能模糊 + 调色，做不了「边缘把画面推开」
-  //   的折射。那是逐像素位移，只能上着色器。
-  //
-  // 开关默认关。要对比就两边都留着，设置里手动切。
-
-  let lgInstance = null;
-  let lgRaf = 0;
-  let lgCard = null;
-
-  function liquidGlassEnabled() {
-    try { return localStorage.getItem('xxwz_liquid') === '1'; } catch (e) { return false; }
-  }
-
-  function setLiquidGlass(on) {
-    try { localStorage.setItem('xxwz_liquid', on ? '1' : '0'); } catch (e) {}
-    if (on) startLiquidGlass();
-    else stopLiquidGlass();
-  }
-
-  function startLiquidGlass() {
-    const cv = $('liquidGlassCanvas');
-    if (!cv) return;
-    if (!window.LiquidGlass) {
-      // 脚本还没加载完。defer 的脚本会在 DOMContentLoaded 前跑完，
-      // 走到这里说明加载失败（比如离线）。
-      return;
-    }
-    cv.hidden = false;
-    document.body.classList.add('has-liquid');
-
-    if (!lgInstance) {
-      try {
-        lgInstance = window.LiquidGlass.init({
-          canvas: cv,
-          bgKind: 'newspaper',
-        });
-      } catch (e) {
-        lgInstance = null;
-        // 记下失败原因。降级是静默的，但排查时必须有据可查 ——
-        // 上一次我把错误吞了，结果只能看到 instance:false，
-        // 什么都不知道，白跑了好几轮。
-        try {
-          window.__liquidErr = (e && e.message) || String(e);
-          console.warn('[liquid-glass] init failed:', window.__liquidErr);
-        } catch (e2) {}
-      }
-      if (!lgInstance) {
-        // 没有 WebGL2 —— 安静降级，不留任何痕迹
-        cv.hidden = true;
-        document.body.classList.remove('has-liquid');
-        return;
-      }
-      // 玻璃默认参数按登录卡片调：稍微柔一点，别抢表单的注意力
-      lgInstance.setParam('radius', 1.35);
-      lgInstance.setParam('iters', 1);
-      lgInstance.setParam('glowW', 0.30);
-      lgInstance.setParam('tint', 0.06);
-    }
-    syncLiquidRect();
-    lgInstance.start();
-    loopLiquid();
-  }
-
-  function stopLiquidGlass() {
-    if (lgInstance) lgInstance.stop();
-    if (lgRaf) { cancelAnimationFrame(lgRaf); lgRaf = 0; }
-    const cv = $('liquidGlassCanvas');
-    if (cv) cv.hidden = true;
-    document.body.classList.remove('has-liquid');
-  }
-
-  // 让玻璃块跟着卡片走。
-  // 卡片的 rect 每个窗口变化都要重算，但不必每帧 —— 每帧量一次
-  // getBoundingClientRect 会强制同步布局，60fps 下很贵。
-  // 所以只在循环里比对「上次的值」，变了才喂。
-  let lgLastRect = null;
-
-  function syncLiquidRect() {
-    if (!lgInstance) return;
-    const card = document.querySelector('#view-auth.active .auth-wrap') ||
-                 document.querySelector('#view-auth .auth-wrap');
-    if (!card) return;
-    const r = card.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    lgCard = card;
-    // 圆角从计算样式里读，别写死 —— 主题可能改它
-    let rad = 18;
-    try {
-      const cs = getComputedStyle(card);
-      rad = parseFloat(cs.borderTopLeftRadius) || 18;
-    } catch (e) {}
-    const key = [r.left, r.top, r.width, r.height, rad].join(',');
-    if (key === lgLastRect) return;
-    lgLastRect = key;
-    lgInstance.setRect({
-      x: r.left, y: r.top, w: r.width, h: r.height, r: rad,
-    });
-  }
-
-  function loopLiquid() {
-    if (lgRaf) return;
-    const tick = () => {
-      if (!lgInstance) { lgRaf = 0; return; }
-      syncLiquidRect();
-      lgRaf = requestAnimationFrame(tick);
-    };
-    lgRaf = requestAnimationFrame(tick);
-  }
-
-  // 调试/外部开关出口。跟之前 oauth 一样：
-  // IIFE 里的东西外面摸不到，没有出口就没法自动验证。
-  try {
-    window.AnStudy = window.AnStudy || {};
-    window.AnStudy.setLiquidGlass = setLiquidGlass;
-    window.AnStudy.startLiquidGlass = startLiquidGlass;
-    window.AnStudy.stopLiquidGlass = stopLiquidGlass;
-    window.AnStudy.liquidStatus = function () {
-      const cv = $('liquidGlassCanvas');
-      return {
-        enabled: liquidGlassEnabled(),
-        instance: !!lgInstance,
-        hidden: cv ? cv.hidden : null,
-        w: cv ? cv.width : 0,
-        h: cv ? cv.height : 0,
-      };
-    };
-  } catch (e) {}
-
-  // 登录页出现时才需要玻璃；别的页面不必占 GPU
-  function refreshLiquidForView(v) {
-    if (!liquidGlassEnabled()) return;
-    if (v === 'auth') startLiquidGlass();
-    else stopLiquidGlass();
   }
 
   // ---------------------------------------------------------------- 两步验证
@@ -5829,12 +5674,7 @@ vague | adj. 模糊的"></textarea>
     });
     const st = (state.me && state.me.settings) || {};
     $('swReduceMotion').checked = !!st.reduceMotion;
-    // 液态玻璃是 localStorage 存的（不进账号设置 ——
-    // 它跟设备性能有关，同一账号在不同机器上该不一样）
-    try {
-      const sw = $('swLiquidGlass');
-      if (sw) sw.checked = liquidGlassEnabled();
-    } catch (e) {}
+
     $('swCompact').checked = !!st.compact;
     $('swShowContact').checked = st.showContact !== false;
     $('setWho').textContent = state.me
@@ -8109,12 +7949,7 @@ on('btnOpenLearning', () => openLearning());
 on('btnLearningBack', () => show('list'));
 on('btnOpenInsights', () => openInsights());
 on('btnDoBind', () => doOAuthBind());
-  on('swLiquidGlass', (e) => {
-    setLiquidGlass(!!e.target.checked);
-    // 立刻生效：如果在登录页，马上能看到
-    if (e.target.checked && state.view === 'auth') startLiquidGlass();
-  });
-on('btnSendCode', () => sendEmailCode());
+  on('btnSendCode', () => sendEmailCode());
 on('btnDo2FA', () => do2FAVerify());
 on('btnDoEnroll', () => doEnroll());
 on('btnRecoveryDone', () => finishRecovery());
@@ -10288,9 +10123,6 @@ async function openShop() {
 
     show(state.me ? 'list' : 'auth');
     // 上次开着液态玻璃就恢复。脚本是 defer 的，到这里已经执行完。
-    try {
-      if (liquidGlassEnabled() && state.view === 'auth') startLiquidGlass();
-    } catch (e) {}
     // 登录页的第三方按钮。没配 key 的平台由服务端决定不显示。
     loadOAuthProviders();
 
