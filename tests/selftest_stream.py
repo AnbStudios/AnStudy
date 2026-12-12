@@ -95,7 +95,10 @@ check("serve.py 有 /api/chat/stream", '"/api/chat/stream"' in SERVE)
 check("响应头是 text/event-stream", "text/event-stream" in SERVE)
 check("设了 X-Accel-Buffering", "X-Accel-Buffering" in SERVE)
 check("有 no-transform（防压缩缓冲）", "no-transform" in SERVE)
-check("每次写都 flush", "self.wfile.flush()" in SERVE)
+# 路由迁移后 self. 变成了 app.（处理函数拿 Handler 当参数），
+# 两种写法都算对
+check("每次写都 flush",
+      "self.wfile.flush()" in SERVE or "app.wfile.flush()" in SERVE)
 check("tutor 抽出 build_messages", "def build_messages(" in TUTOR)
 check("流式和非流式共用参数",
       "MAX_TOKENS" in TUTOR and "TEMPERATURE" in TUTOR)
@@ -119,7 +122,8 @@ check("SSE 用 Connection: close", 'send_header("Connection", "close")' in SERVE
 check("SSE 不用 keep-alive",
       'send_header("Connection", "keep-alive")' not in SERVE)
 check("SSE 设置 close_connection",
-      "self.close_connection = True" in SERVE)
+      "self.close_connection = True" in SERVE
+      or "app.close_connection = True" in SERVE)
 check("SSE 说明为什么用 close",
       "只能靠「连接关闭」" in SERVE or "靠「连接关闭」" in SERVE)
 
