@@ -1671,6 +1671,41 @@
   #view-insights .ins-kpi b { font-size: 23px; }
 }
 
+/* ---- 液态玻璃层 ----
+   固定铺满视口的 WebGL canvas。默认 hidden，设置里打开才显示。
+
+   它下面要盖住站点原本的斜纹背景，所以 z-index 压到最底但要高于
+   body 的伪元素（那两个是 z-index:-1 的 fixed 层）。
+
+   pointer-events: none —— 这是一层背景，不能挡登录表单的点击。 */
+#liquidGlassCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+
+/* 开着的时候，登录卡片让出一点透明度，
+   让下层玻璃的折射透上来一点 —— 但主体仍然要能读。
+   完全透明会让文字糊在报纸纹理上，看不清。 */
+body.has-liquid #view-auth .auth-wrap {
+  background: linear-gradient(180deg,
+    rgba(255, 255, 255, .62) 0%,
+    rgba(252, 253, 255, .55) 30%,
+    rgba(246, 249, 255, .52) 100%);
+  backdrop-filter: blur(3px) saturate(120%);
+  -webkit-backdrop-filter: blur(3px) saturate(120%);
+}
+
+/* 玻璃层之上的内容要保证可点、可读 */
+body.has-liquid #app {
+  position: relative;
+  z-index: 1;
+}
+
 /* ---- 两步验证 ----
    输入框用等宽大字号：验证码是数字串，大字+字距才有「够得到」的感觉，
    跟输密码的视觉区分开。 */

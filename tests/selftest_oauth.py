@@ -34,6 +34,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -137,10 +138,18 @@ check("微信 / QQ 已移除",
 bad, err = oauth.authorize_url("weibo", "https://example.com")
 check("不支持的平台返回错误", bad is None and bool(err), (bad, err))
 
-# redirect_uri 里的 base 要正确拼接
-u, _ = oauth.authorize_url("github", "https://anstuy.example.com")
-check("redirect_uri 用传入的域名",
-      "anstuy.example.com" in urllib.request.unquote(u), u[:120])
+# redirect_uri 的优先级：配置里的 baseUrl > 传入的 fallback
+cfg = oauth.load()
+if (cfg.get("baseUrl") or "").strip():
+    # 线上配了 baseUrl，必须以它为准 —— 反向代理后面只有这个是对的
+    u, _ = oauth.authorize_url("github", "https://anstuy.example.com")
+    check("配了 baseUrl 时以它为准",
+          urllib.parse.unquote(cfg["baseUrl"]) in urllib.parse.unquote(u),
+          u[:120])
+else:
+    u, _ = oauth.authorize_url("github", "https://anstuy.example.com")
+    check("没配 baseUrl 时用传入的域名",
+          "anstuy.example.com" in urllib.parse.unquote(u), u[:120])
 
 # ============================================================ D. 平台识别
 print("\n--- D. 平台识别 ---")
