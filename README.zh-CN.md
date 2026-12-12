@@ -73,7 +73,16 @@ python tests/selftest_markdown.py   # 单个套件
 | 公式渲染 | KaTeX（本地内置，不走 CDN） |
 | 内网穿透 | frp（可选，用于公网访问） |
 
-零运行时依赖。所有东西都在仓库里 —— KaTeX 资源已内置，Markdown 渲染器是手写的，HTTP 服务用的是 `http.server`。
+**零 pip 依赖**：不需要 `pip install` 任何东西。前端资源全部内置 —— KaTeX / highlight.js / Mermaid 都在 `vendor/` 里，不走 CDN，断网可用；Markdown 渲染器手写；HTTP 服务用的是标准库 `http.server`。
+
+但这不等于「下载下来就能跑」，仓库之外还需要：
+
+| 需要什么 | 用于 | 仓库里有吗 |
+|----------|------|------------|
+| Python 3.9+ | 运行后端 | 没有，自己装 |
+| AI API Key | AI 功能（可选） | 没有，自己申请。`ai_config.example.json` 是模板 |
+| frp | 公网访问（可选） | 没有，独立程序，配置文件自行编写 |
+| `data/` `uploads/` | 用户数据 | 没有，首次运行自动创建 |
 
 ---
 

@@ -74,7 +74,16 @@ python tests/selftest_markdown.py   # one suite
 | Math rendering | KaTeX (vendored locally, no CDN) |
 | Reverse proxy | frp (optional, for public access) |
 
-Zero runtime dependencies. Everything ships in the repo — KaTeX assets are vendored, the Markdown renderer is hand-written, and the HTTP server is `http.server`.
+**Zero pip dependencies** — nothing to `pip install`. The front-end assets all ship in the repo: KaTeX, highlight.js and Mermaid live under `vendor/` with no CDN, the Markdown renderer is hand-written, and the HTTP server is the standard library's `http.server`.
+
+That is not the same as "download and run", though. Outside the repo you still need:
+
+| What | For | In the repo? |
+|------|-----|--------------|
+| Python 3.9+ | Running the backend | No — install it yourself |
+| An AI API key | AI features (optional) | No — apply for one. `ai_config.example.json` is the template |
+| frp | Public access (optional) | No — a separate program you configure yourself |
+| `data/` `uploads/` | User data | No — created on first run |
 
 ---
 
