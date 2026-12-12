@@ -6,7 +6,6 @@
 <title>AnStudy · 学习论坛</title>
 <!-- KaTeX：本地自托管，离线可用。defer 加载，不阻塞首屏 -->
 <link rel="stylesheet" href="/vendor/katex/katex.min.css" media="print" onload="this.media='all'">
-<script defer src="/liquid-glass.js"></script>
 <script defer src="/vendor/katex/katex.min.js" onload="window.dispatchEvent(new Event('katexready'))"></script>
 <!-- 代码高亮：本地内置，离线可用；36 种语言 -->
 <script defer src="/vendor/highlight/highlight.min.js" onload="window.dispatchEvent(new Event('hljsready'))"></script>
@@ -1272,27 +1271,6 @@ vague | adj. 模糊的"></textarea>
         <label class="switch"><input type="checkbox" id="swReduceMotion"><span></span></label>
       </div>
 
-      <!-- 液态玻璃演示。放在设置页而不是登录页 ——
-           登录页有表单要读，玻璃一透就把字糊了。
-           这里是一块空展示区，玻璃可以尽情折射。 -->
-      <div class="set-row glass-demo-row" style="align-items:flex-start">
-        <div style="flex:1;min-width:0">
-          <div class="set-t">液态玻璃</div>
-          <div class="set-d">
-            WebGL2 实时折射。低端设备会掉帧，拿不准就留「不启用」。
-          </div>
-          <div class="glass-tabs" id="glassTabs">
-            <button type="button" data-g="off" class="on">不启用</button>
-            <button type="button" data-g="light">轻</button>
-            <button type="button" data-g="clear">透</button>
-          </div>
-        </div>
-      </div>
-      <div class="glass-demo" id="glassDemo" hidden>
-        <canvas id="glassCanvas"></canvas>
-        <div class="glass-demo-label" id="glassDemoLabel">液态玻璃 · 轻</div>
-      </div>
-
       <div class="set-row">
         <div>
           <div class="set-t">紧凑模式</div>
@@ -1959,8 +1937,6 @@ vague | adj. 模糊的"></textarea>
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
-    // 离开设置页就把玻璃停掉，别在后台空转
-    try { stopGlassIfLeaving(v); } catch (e) {}
     // 洞察页要满宽。#app 上有 max-width（不同断点 1000~1480），
     // 仪表盘挤在中间那一窄条里，左右全是留白，很难看。
     // 加个类把限制解掉，离开时再摘掉 —— 不影响别的页面。
@@ -3210,136 +3186,6 @@ vague | adj. 模糊的"></textarea>
     });
   }
 
-  // ---------------------------------------------------------------- 液态玻璃
-  //
-  // 一块放在设置页的 WebGL 玻璃展示卡。
-  // 上一版我把它盖在登录表单上 —— 玻璃溢出卡片、报纸字糊住输入框，
-  // 两个问题叠在一起，怎么调都难看。
-  // 这里是个空展示区，没有表单要读，冲突不存在。
-  //
-  // 三档：不启用 / 轻（模糊强、折射弱）/ 透（折射强）
-
-  let glassInst = null;
-  let glassRaf = 0;
-  let glassLastKey = '';
-
-  const GLASS_MODES = ['off', 'light', 'clear'];
-  // 参数按「容器长条形」调过。
-  //
-  // pow 是超椭圆幂次：2 = 正椭圆，越大越接近矩形。
-  // 容器是 712×198（约 3.6:1），pow 用 3 会扁成梭形，
-  // 用 4.5 才看得出「圆角矩形」的轮廓。
-  //
-  // glowW 是边缘高光宽度，0.3 在长条上太细，抬到 0.45 才看得出来。
-  const GLASS_PARAMS = {
-    light: { pow: 4.5, radius: 2.4, iters: 2, glowW: 0.42, tint: 0.05,
-             b: 1.7, c: 4.2, d: 5.4, fpow: 1.2 },
-    clear: { pow: 4.2, radius: 1.0, iters: 1, glowW: 0.52, tint: 0.08,
-             b: 2.9, c: 6.4, d: 7.8, fpow: 1.0 },
-  };
-
-  function glassMode() {
-    try {
-      const m = localStorage.getItem('xxwz_glass') || 'off';
-      return GLASS_MODES.indexOf(m) >= 0 ? m : 'off';
-    } catch (e) { return 'off'; }
-  }
-
-  function setGlassMode(mode) {
-    if (GLASS_MODES.indexOf(mode) < 0) mode = 'off';
-    try { localStorage.setItem('xxwz_glass', mode); } catch (e) {}
-
-    const tabs = $('glassTabs');
-    if (tabs) {
-      tabs.querySelectorAll('button[data-g]').forEach(b => {
-        b.classList.toggle('on', b.dataset.g === mode);
-      });
-    }
-    const demo = $('glassDemo');
-    const label = $('glassDemoLabel');
-    if (label) {
-      label.textContent = mode === 'off' ? '' : ('液态玻璃 · ' + (mode === 'light' ? '轻' : '透'));
-    }
-
-    if (mode === 'off') {
-      stopGlass();
-      if (demo) demo.hidden = true;
-      return;
-    }
-
-    if (demo) demo.hidden = false;
-    startGlass(mode);
-  }
-
-  function startGlass(mode) {
-    const cv = $('glassCanvas');
-    if (!cv || !window.LiquidGlass) return;
-
-    if (!glassInst) {
-      try {
-        glassInst = window.LiquidGlass.init({ canvas: cv, bgKind: 'gradient' });
-      } catch (e) {
-        glassInst = null;
-        try { window.__glassErr = (e && e.message) || String(e); } catch (e2) {}
-      }
-      if (!glassInst) {
-        const demo = $('glassDemo');
-        if (demo) {
-          demo.innerHTML = '<div class="glass-demo-fail">' +
-            '这块设备不支持 WebGL2，液态玻璃用不了。</div>';
-        }
-        return;
-      }
-    }
-
-    const pr = GLASS_PARAMS[mode] || GLASS_PARAMS.light;
-    Object.keys(pr).forEach(k => glassInst.setParam(k, pr[k]));
-
-    syncGlassRect();
-    glassInst.start();
-    loopGlass();
-  }
-
-  function stopGlass() {
-    if (glassInst) glassInst.stop();
-    if (glassRaf) { cancelAnimationFrame(glassRaf); glassRaf = 0; }
-  }
-
-  // 玻璃块 = canvas 本身，所以只需要把 rect 设成「整块画布」。
-  // 这样永远不会溢出容器 —— 上一版的溢出正是因为我让玻璃块
-  // 跟随登录卡片，而超椭圆比圆角矩形大一圈。
-  function syncGlassRect() {
-    if (!glassInst) return;
-    const cv = $('glassCanvas');
-    if (!cv) return;
-    const w = cv.clientWidth, h = cv.clientHeight;
-    if (!w || !h) return;
-    const key = w + 'x' + h;
-    if (key === glassLastKey) return;
-    glassLastKey = key;
-    glassInst.resize();
-    // 留 8% 的边。填满的话玻璃边缘正好贴着容器边，
-    // 看起来像「容器本身有个洞」而不是「一块玻璃浮在上面」。
-    var padX = w * 0.08, padY = h * 0.10;
-    glassInst.setRect({ x: padX, y: padY,
-                        w: w - padX * 2, h: h - padY * 2, r: 16 });
-  }
-
-  function loopGlass() {
-    if (glassRaf) return;
-    const tick = () => {
-      if (!glassInst) { glassRaf = 0; return; }
-      syncGlassRect();
-      glassRaf = requestAnimationFrame(tick);
-    };
-    glassRaf = requestAnimationFrame(tick);
-  }
-
-  // 离开设置页就停 —— 不是当前可见的页面没必要占 GPU
-  function stopGlassIfLeaving(view) {
-    if (view !== 'settings') stopGlass();
-  }
-
   // ---------------------------------------------------------------- 第三方登录
   //
   // 流程：
@@ -3756,13 +3602,6 @@ vague | adj. 模糊的"></textarea>
   try {
     window.AnStudy = window.AnStudy || {};
     window.AnStudy.openInsights = openInsights;
-    window.AnStudy.setGlassMode = setGlassMode;
-    window.AnStudy.glassMode = glassMode;
-    window.AnStudy.glassStatus = function () {
-      const cv = $('glassCanvas');
-      return { mode: glassMode(), instance: !!glassInst,
-               w: cv ? cv.width : 0, h: cv ? cv.height : 0 };
-    };
     window.AnStudy.loadInsights = loadInsights;
     window.AnStudy.openLearning = openLearning;
     window.AnStudy.show = show;
@@ -5243,8 +5082,6 @@ vague | adj. 模糊的"></textarea>
     });
     const st = (state.me && state.me.settings) || {};
     $('swReduceMotion').checked = !!st.reduceMotion;
-    // 液态玻璃：进设置页时按记住的模式恢复
-    try { setGlassMode(glassMode()); } catch (e) {}
 
     $('swCompact').checked = !!st.compact;
     $('swShowContact').checked = st.showContact !== false;
@@ -7497,15 +7334,6 @@ on('btnOpenLearning', () => openLearning());
 on('btnLearningBack', () => show('list'));
 on('btnOpenInsights', () => openInsights());
 on('btnDoBind', () => doOAuthBind());
-  // 液态玻璃三档切换
-  (function () {
-    const tabs = $('glassTabs');
-    if (!tabs) return;
-    tabs.querySelectorAll('button[data-g]').forEach(b => {
-      b.onclick = () => setGlassMode(b.dataset.g);
-    });
-  })();
-
 on('linkBindCancel', () => { oauthBindToken = ''; show('auth'); });
 on('btnInsBack', () => show('list'));
 on('btnInsRefresh', () => loadInsights());
@@ -9669,7 +9497,7 @@ async function openShop() {
     } catch (e) {}
 
     show(state.me ? 'list' : 'auth');
-    // 上次开着液态玻璃就恢复。脚本是 defer 的，到这里已经执行完。
+
     // 登录页的第三方按钮。没配 key 的平台由服务端决定不显示。
     loadOAuthProviders();
 
