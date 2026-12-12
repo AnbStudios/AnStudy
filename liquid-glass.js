@@ -123,18 +123,42 @@ var FS_GLASS = [
       + ' ambient sheen specular focus scatter medium clarity subtle polish')
       .split(' ');
 
+  // 参数值取自用户提供的配方（原始 demo 面板截图）。
+  //
+  // 逐项对照：
+  //   形状      pow 1.00 / w 520 / h 400
+  //   模糊噪点  iters 1 / radius 1.2 / down 0.50 / noise 0.060
+  //   折射      fpow 1.00 / a 0.70 / b 2.30 / c 5.20 / d 6.90
+  //   边缘高光  glowW 0.32 / glowB 0.00 / ge0 0.09 / ge1 0.00 / tint 0.05
+  //
+  // 注意 pow：截图上是 1.00，那是原始 demo 滑杆的下限附近（min 1.002）。
+  // pow 越小越接近菱形，1.00 出来几乎是菱形不是圆角矩形。
+  // 这里按截图照抄，形状不合意就改这一个数 —— 2 是椭圆，4 左右是圆角矩形。
+  // 超椭圆幂次 n 分两档。
+  //
+  // 为什么不是一个固定值：n 决定圆角在整体尺寸里的占比。
+  // 小元素（按钮、滑块）用 2.37 时曲率和高度接近，看起来才圆润；
+  // 同一个 2.37 套到大卡片上会显得过圆，像胶囊。
+  // 大元素要 3.45，才能让圆角不随尺寸外扩。
+  //
+  // 所以这里按矩形的短边自动选：短边 < 320px 算小元素。
+  var POW_SMALL = 2.37;   // 按钮、滑块
+  var POW_LARGE = 3.45;   // 卡片、面板、背景
+  var POW_SMALL_MAX = 320;
+
   var P = {
-    pow: 3.0,
+    pow: POW_LARGE,       // 当前生效值，setRect 时按尺寸重算
+    autoPow: true,        // false 时用 P.pow 的固定值
     iters: 1,
-    radius: 1.35,
-    down: 0.5,
-    noise: 0.06,
-    fpow: 1.0,
+    radius: 1.2,
+    down: 0.50,
+    noise: 0.060,
+    fpow: 1.00,
     a: 0.70, b: 2.30, c: 5.20, d: 6.90,
-    glowW: 0.30,
+    glowW: 0.32,
     glowB: 0.00,
-    ge0: 0.06, ge1: 0.00,
-    tint: 0.06
+    ge0: 0.09, ge1: 0.00,
+    tint: 0.05
   };
 
   function init(opts) {
@@ -600,7 +624,16 @@ var FS_GLASS = [
         rect.x = r.x; rect.y = r.y;
         rect.w = r.w; rect.h = r.h;
         if (r.r != null) rect.r = r.r;
+        // 按短边挑幂次。用短边而不是宽度，因为细长的容器
+        //（比如 712×198 的条）宽度很大，用宽度会误判成大元素。
+        if (P.autoPow) {
+          var shortSide = Math.min(rect.w, rect.h);
+          P.pow = shortSide < POW_SMALL_MAX ? POW_SMALL : POW_LARGE;
+        }
       },
+      setAutoPow: function (on) { P.autoPow = !!on; },
+      setPow: function (n) { P.autoPow = false; P.pow = n; },
+      getPow: function () { return P.pow; },
       setParam: function (k, v) {
         if (P[k] == null) return;
         P[k] = v;
@@ -618,5 +651,9 @@ var FS_GLASS = [
     };
   }
 
-  global.LiquidGlass = { init: init };
+  global.LiquidGlass = {
+    init: init,
+    POW_SMALL: POW_SMALL,
+    POW_LARGE: POW_LARGE,
+  };
 })(window);
