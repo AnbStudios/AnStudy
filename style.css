@@ -1671,6 +1671,91 @@
   #view-insights .ins-kpi b { font-size: 23px; }
 }
 
+/* ---- 液态玻璃（设置页演示卡）----
+   canvas 就是容器本身，玻璃块 = 整块画布。
+   上一版让玻璃块跟随登录卡片、而超椭圆比圆角矩形大一圈，
+   所以边缘溢出 —— 这次从结构上排除了这个可能。 */
+
+.glass-tabs {
+  display: inline-flex;
+  gap: 3px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(20, 40, 80, .06);
+  border: 1px solid rgba(20, 40, 80, .08);
+}
+.glass-tabs button {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .14s, color .14s, box-shadow .14s;
+}
+.glass-tabs button:hover { color: var(--ink); }
+.glass-tabs button.on {
+  background: rgba(255, 255, 255, .95);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(20, 40, 80, .14);
+}
+
+.glass-demo {
+  position: relative;
+  margin: -4px 0 14px;
+  height: 200px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #101017;
+  border: 1px solid rgba(20, 40, 80, .10);
+}
+.glass-demo[hidden] { display: none; }
+
+.glass-demo canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 右下角一个小标签，说明当前是哪一档 */
+.glass-demo-label {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: rgba(240, 245, 255, .82);
+  background: rgba(10, 14, 24, .48);
+  border: 1px solid rgba(160, 190, 240, .22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+.glass-demo-label:empty { display: none; }
+
+.glass-demo-fail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 20px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #8a97ad;
+}
+
+@media (max-width: 640px) {
+  .glass-demo { height: 150px; }
+  .glass-tabs { width: 100%; }
+  .glass-tabs button { flex: 1 1 0; padding: 5px 8px; }
+}
+
 /* ---- 两步验证 ----
    输入框用等宽大字号：验证码是数字串，大字+字距才有「够得到」的感觉，
    跟输密码的视觉区分开。 */
