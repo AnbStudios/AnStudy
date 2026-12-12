@@ -324,12 +324,34 @@ AGPL rather than a permissive license on purpose: if you run a modified AnStudy 
 
 ## Credits
 
-### Visual and interaction reference
+### Liquid Glass
 
-AnStudy's "Liquid Glass" UI style and interaction ideas are inspired by
+AnStudy's "liquid glass" effect is **adapted from XG's implementation** in
 [Void-Craft-Launcher--VCL](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL),
-an open-source project by XG. AnStudy and VCL are both released under
-[AGPL-3.0](./LICENSE).
+which is also released under [AGPL-3.0](./LICENSE).
+
+Taken from the original:
+
+- **Superellipse signed-distance function** — `sdSuperellipse(p, n, r)`
+- **Exponential refraction curve** — `fRefr(x) = 1 - b·(c·e)^(-d·x - a)`,
+  four parameters controlling onset, amplitude, base and falloff. This curve
+  is the heart of the effect; most comparable implementations use linear or
+  quadratic falloff, and the nonlinear exponential is the original author's
+  design
+- **Separable Gaussian blur** — horizontal then vertical, seven taps
+- **Seven dither masks** with penalty scoring
+
+Changed in AnStudy:
+
+- 17 tunable parameters reduced to 3 (blur strength, refraction strength,
+  rim highlight)
+- Removed the drag, zoom and background-picker interaction
+- Size tracks its container instead of responding to the pointer
+- Background changed from newspaper to a low-frequency gradient (refraction
+  squeezes high-frequency content into blotches)
+- Silently falls back when WebGL2 is unavailable
+
+Thanks to XG for open-sourcing the algorithm.
 
 ### Third-party components
 

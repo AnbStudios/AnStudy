@@ -6,6 +6,7 @@
 <title>AnStudy · 学习论坛</title>
 <!-- KaTeX：本地自托管，离线可用。defer 加载，不阻塞首屏 -->
 <link rel="stylesheet" href="/vendor/katex/katex.min.css" media="print" onload="this.media='all'">
+<script defer src="/liquid-glass.js"></script>
 <script defer src="/vendor/katex/katex.min.js" onload="window.dispatchEvent(new Event('katexready'))"></script>
 <!-- 代码高亮：本地内置，离线可用；36 种语言 -->
 <script defer src="/vendor/highlight/highlight.min.js" onload="window.dispatchEvent(new Event('hljsready'))"></script>
@@ -3185,6 +3186,640 @@ vague | adj. 模糊的"></textarea>
       };
     });
   }
+
+  // ---------------------------------------------------------------- 液态玻璃
+  //
+  // 一块 WebGL 玻璃。渲染代码独立存在，但当前没有设置页入口 ——
+  // 档位由 localStorage 的 xxwz_glass 决定（off / light / clear）。
+  // 上一版我把它盖在登录表单上 —— 玻璃溢出卡片、报纸字糊住输入框，
+  // 两个问题叠在一起，怎么调都难看。
+  // 这里是个空展示区，没有表单要读，冲突不存在。
+  //
+  // 三档：不启用 / 轻（模糊强、折射弱）/ 透（折射强）
+
+  let glassInst = null;
+  let glassRaf = 0;
+  let glassLastKey = '';
+
+  const GLASS_MODES = ['off', 'light', 'clear'];
+  // 参数按「容器长条形」调过。
+  //
+  // pow 是超椭圆幂次：2 = 正椭圆，越大越接近矩形。
+  // 容器是 712×198（约 3.6:1），pow 用 3 会扁成梭形，
+  // 用 4.5 才看得出「圆角矩形」的轮廓。
+  //
+  // glowW 是边缘高光宽度，0.3 在长条上太细，抬到 0.45 才看得出来。
+  const GLASS_PARAMS = {
+    light: { pow: 4.5, radius: 2.4, iters: 2, glowW: 0.42, tint: 0.05,
+             b: 1.7, c: 4.2, d: 5.4, fpow: 1.2 },
+    clear: { pow: 4.2, radius: 1.0, iters: 1, glowW: 0.52, tint: 0.08,
+             b: 2.9, c: 6.4, d: 7.8, fpow: 1.0 },
+  };
+
+  function glassMode() {
+    try {
+      const m = localStorage.getItem('xxwz_glass') || 'off';
+      return GLASS_MODES.indexOf(m) >= 0 ? m : 'off';
+    } catch (e) { return 'off'; }
+  }
+
+  function setGlassMode(mode) {
+    if (GLASS_MODES.indexOf(mode) < 0) mode = 'off';
+    try { localStorage.setItem('xxwz_glass', mode); } catch (e) {}
+
+
+    if (mode === 'off') {
+      stopGlass();
+      return;
+    }
+
+    startGlass(mode);
+  }
+
+  function startGlass(mode) {
+    const cv = $('glassCanvas');
+    if (!cv || !window.LiquidGlass) return;
+
+    if (!glassInst) {
+      try {
+        glassInst = window.LiquidGlass.init({ canvas: cv, bgKind: 'gradient' });
+      } catch (e) {
+        glassInst = null;
+        try { window.__glassErr = (e && e.message) || String(e); } catch (e2) {}
+      }
+      if (!glassInst) {
+        // 没有设置页提示了，只在控制台留一条
+        try { console.info('[liquid-glass] WebGL2 不可用，已跳过'); } catch (e) {}
+        return;
+      }
+    }
+
+    const pr = GLASS_PARAMS[mode] || GLASS_PARAMS.light;
+    Object.keys(pr).forEach(k => glassInst.setParam(k, pr[k]));
+
+    syncGlassRect();
+    glassInst.start();
+    loopGlass();
+  }
+
+  function stopGlass() {
+    if (glassInst) glassInst.stop();
+    if (glassRaf) { cancelAnimationFrame(glassRaf); glassRaf = 0; }
+  }
+
+  // 玻璃块 = canvas 本身，所以只需要把 rect 设成「整块画布」。
+  // 这样永远不会溢出容器 —— 上一版的溢出正是因为我让玻璃块
+  // 跟随登录卡片，而超椭圆比圆角矩形大一圈。
+  function syncGlassRect() {
+    if (!glassInst) return;
+    const cv = $('glassCanvas');
+    if (!cv) return;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const key = w + 'x' + h;
+    if (key === glassLastKey) return;
+    glassLastKey = key;
+    glassInst.resize();
+    // 留 8% 的边。填满的话玻璃边缘正好贴着容器边，
+    // 看起来像「容器本身有个洞」而不是「一块玻璃浮在上面」。
+    var padX = w * 0.08, padY = h * 0.10;
+    glassInst.setRect({ x: padX, y: padY,
+                        w: w - padX * 2, h: h - padY * 2, r: 16 });
+  }
+
+  function loopGlass() {
+    if (glassRaf) return;
+    const tick = () => {
+      if (!glassInst) { glassRaf = 0; return; }
+      syncGlassRect();
+      glassRaf = requestAnimationFrame(tick);
+    };
+    glassRaf = requestAnimationFrame(tick);
+  }
+
+  // 离开设置页就停 —— 不是当前可见的页面没必要占 GPU
+  function stopGlassIfLeaving(view) {
+    if (view !== 'settings') stopGlass();
+  }
+
+  // ---------------------------------------------------------------- 两步验证
+  //
+  // 两种场景：
+  //   1. 登录时挑战 —— 已经绑过，只要输一次码
+  //   2. 首次绑定 —— 还没绑，要扫码 + 确认一次码
+  //
+  // 共同点：都拿着一个 halfToken（密码已验、2FA 未验）。
+  // 它通不过普通接口，只能用来换正式 token 或完成绑定。
+
+  let halfToken = '';
+  let enrollSecret = '';
+  let enrollToken = '';
+
+  // ---------------- 表单联动：验证码行只在填邮箱时出现
+  function syncEmailCodeRow() {
+    const row = $('fEmailCode');
+    const contact = $('authContact');
+    if (!row || !contact) return;
+    const isRegister = !$('fPass2') || !$('fPass2').classList.contains('hidden');
+    if (!isRegister) { row.classList.add('hidden'); return; }
+    const v = (contact.value || '').trim();
+    // 粗判邮箱：有 @ 且有点。手机号不会有 @。
+    // 这个判定必须跟服务端 needs_2fa 一致 —— 服务端也是
+    // 「有 email 且没有 phone 才要验证码」。
+    const looksEmail = v.indexOf('@') > 0 && v.indexOf('.') > 0
+                       && !/^[0-9+\-\s]+$/.test(v);
+    row.classList.toggle('hidden', !looksEmail);
+  }
+
+  async function sendEmailCode() {
+    const btn = $('btnSendCode');
+    const hint = $('codeHint');
+    const email = ($('authContact').value || '').trim();
+    if (!email || email.indexOf('@') < 0) {
+      if (hint) hint.textContent = '先填一个邮箱地址';
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+    try {
+      const r = await api('/api/auth/emailcode',
+                          { method: 'POST', body: { email } });
+      if (!r.ok) {
+        if (hint) hint.textContent = r.error || '发送失败';
+        return;
+      }
+      if (hint) {
+        hint.textContent = r.warn || r.hint || '验证码已发送，10 分钟内有效';
+      }
+      // 开发/测试环境服务端会把码带回来，直接填上省一步
+      if (r.devCode) {
+        const inp = $('authEmailCode');
+        if (inp) inp.value = r.devCode;
+      }
+      // 60 秒倒计时，跟服务端的重发间隔对齐
+      let left = 60;
+      const tick = setInterval(() => {
+        left -= 1;
+        if (!btn) { clearInterval(tick); return; }
+        if (left <= 0) {
+          clearInterval(tick);
+          btn.disabled = false;
+          btn.textContent = '重新发送';
+        } else {
+          btn.textContent = left + ' 秒';
+        }
+      }, 1000);
+    } finally {
+      if (btn && btn.textContent === '发送中…') {
+        btn.disabled = false;
+        btn.textContent = '发送验证码';
+      }
+    }
+  }
+
+  // ---------------- 登录挑战
+  function showTwoFA(res) {
+    halfToken = res.halfToken || '';
+    if (res.mustEnroll) {
+      // 邮箱注册但还没绑 —— 强制去绑
+      startEnroll();
+      return;
+    }
+    setMsg('twofaMsg', '');
+    const inp = $('twofaCode');
+    if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 60); }
+    show('twofa');
+  }
+
+  async function do2FAVerify() {
+    const inp = $('twofaCode');
+    const code = ((inp && inp.value) || '').trim().replace(/\s/g, '');
+    if (!code) {
+      setMsg('twofaMsg', '请输入验证码', true);
+      return;
+    }
+    const btn = $('btnDo2FA');
+    if (btn) { btn.disabled = true; btn.textContent = '验证中…'; }
+    try {
+      const r = await api('/api/auth/login2fa',
+                          { method: 'POST',
+                            body: { halfToken, code } });
+      if (!r.ok) {
+        setMsg('twofaMsg', r.error || '验证码错误', true);
+        // 服务端会把 halfToken 带回来，允许继续重试
+        if (r.halfToken) halfToken = r.halfToken;
+        if (inp) { inp.value = ''; inp.focus(); }
+        return;
+      }
+      finishLogin(r);
+      if (r.usedRecovery) {
+        toast('已使用恢复码，还剩 ' + r.recoveryLeft + ' 个');
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '验证'; }
+    }
+  }
+
+  // 登录收尾：登录挑战、绑定完成、第三方登录都用这一套
+  function finishLogin(r) {
+    halfToken = '';
+    try { setToken(r.token); } catch (e) {}
+    state.me = r.user || null;
+    try { renderUserBox(); applyTheme(); } catch (e) {}
+    show('list');
+    try { loadMe(); loadList(); loadStats(); refreshBell(); } catch (e) {}
+  }
+
+  // ---------------- 首次绑定
+  async function startEnroll() {
+    setMsg('enrollMsg', '');
+    const box = $('enrollQr');
+    if (box) box.innerHTML = '<div class="enroll-loading">生成中…</div>';
+    show('twofaEnroll');
+    const r = await api('/api/me/2fa/enroll',
+                        { method: 'POST', body: { halfToken } });
+    if (!r.ok) {
+      setMsg('enrollMsg', r.error || '无法开始绑定', true);
+      return;
+    }
+    enrollSecret = r.secret || '';
+    const sec = $('enrollSecret');
+    if (sec) sec.textContent = formatSecret(enrollSecret);
+    // 画二维码。自己实现，不引库。
+    try {
+      if (box) box.innerHTML = qrSvg(r.uri || '', 168);
+    } catch (e) {
+      if (box) box.innerHTML = '<div class="enroll-loading">二维码生成失败，用下面的密钥手动添加</div>';
+    }
+    const inp = $('enrollCode');
+    if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 80); }
+  }
+
+  // 密钥按 4 位一组显示，方便手抄
+  function formatSecret(sec) {
+    return (sec || '').replace(/(.{4})/g, '$1 ').trim();
+  }
+
+  async function doEnroll() {
+    const inp = $('enrollCode');
+    const code = ((inp && inp.value) || '').trim().replace(/\s/g, '');
+    if (code.length !== 6) {
+      setMsg('enrollMsg', '请输入 6 位数字', true);
+      return;
+    }
+    const btn = $('btnDoEnroll');
+    if (btn) { btn.disabled = true; btn.textContent = '确认中…'; }
+    try {
+      const r = await api('/api/me/2fa/confirm',
+                          { method: 'POST',
+                            body: { halfToken, code } });
+      if (!r.ok) {
+        setMsg('enrollMsg', r.error || '确认失败', true);
+        if (inp) { inp.value = ''; inp.focus(); }
+        return;
+      }
+      // 绑定成功。恢复码只显示这一次，必须让用户看见再走。
+      const grid = $('recoveryGrid');
+      if (grid) {
+        grid.innerHTML = (r.recoveryCodes || []).map(c =>
+          '<code>' + esc(c) + '</code>').join('');
+      }
+      // 服务端在 confirm 成功时已经把正式 token 一起发下来了 ——
+      // 用户刚输过验证码，不应该再登一次。
+      enrollToken = r.token || '';
+      show('recovery');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '确认绑定'; }
+    }
+  }
+
+  // 恢复码页点「已保存」：这里才真正登录成功。
+  // 因为绑定是用半令牌完成的，正式 token 还没发。
+  function finishRecovery() {
+    // 服务端在 confirm 时已经发过 token 了，这里只是「用户点了已保存」。
+    // 不需要再请求一次 —— 再请求就要再输一次验证码，体验很差。
+    if (enrollToken) {
+      finishLogin({ token: enrollToken, user: null });
+      return;
+    }
+    toast('请用验证器登录一次');
+    show('auth');
+  }
+
+  // ---------------- 极简二维码
+  //
+  // 为什么自己写：项目零依赖，而且二维码是唯一需要「生成图片」的地方，
+  // 为它引一个库不划算。这里实现 QR Model 2 / 版本 1-10 / 纠错 M，
+  // 覆盖 otpauth URI（通常 100-140 字符）足够。
+  //
+  // 实现依据 ISO/IEC 18004 的公开算法，只画点，不做美化。
+  function qrSvg(text, px) {
+    const m = qrMatrix(text);
+    if (!m) throw new Error('qr fail');
+    const n = m.length;
+    const cell = px / n;
+    let path = '';
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        if (m[y][x]) {
+          path += 'M' + (x * cell).toFixed(2) + ' ' + (y * cell).toFixed(2) +
+                  'h' + cell.toFixed(2) + 'v' + cell.toFixed(2) +
+                  'h-' + cell.toFixed(2) + 'z';
+        }
+      }
+    }
+    return '<svg viewBox="0 0 ' + px + ' ' + px + '" width="' + px +
+      '" height="' + px + '" shape-rendering="crispEdges" ' +
+      'class="qr-svg"><rect width="' + px + '" height="' + px +
+      '" fill="#fff"/><path d="' + path + '" fill="#111"/></svg>';
+  }
+
+  function qrMatrix(text) {
+    // ---- 字节模式编码（UTF-8）
+    const bytes = [];
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c < 0x80) bytes.push(c);
+      else if (c < 0x800) {
+        bytes.push(0xC0 | (c >> 6), 0x80 | (c & 63));
+      } else {
+        bytes.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      }
+    }
+
+    // ---- 版本表：字节模式容量（纠错 M）
+    const CAP = { 1: 14, 2: 26, 3: 42, 4: 62, 5: 84, 6: 106,
+                  7: 122, 8: 152, 9: 180, 10: 213 };
+    let ver = 0;
+    for (const v in CAP) {
+      if (bytes.length <= CAP[v]) { ver = parseInt(v, 10); break; }
+    }
+    if (!ver) return null;
+
+    const size = 17 + ver * 4;
+
+    // ---- 位流
+    const bits = [];
+    const push = (val, len) => {
+      for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+    };
+    push(4, 4);                                   // 字节模式
+    push(bytes.length, ver < 10 ? 8 : 16);        // 长度
+    for (const b of bytes) push(b, 8);
+
+    const totalData = qrDataCodewords(ver);
+    const capBits = totalData * 8;
+    // 终止符
+    for (let i = 0; i < 4 && bits.length < capBits; i++) bits.push(0);
+    while (bits.length % 8) bits.push(0);
+    const data = [];
+    for (let i = 0; i < bits.length; i += 8) {
+      let v = 0;
+      for (let k = 0; k < 8; k++) v = (v << 1) | bits[i + k];
+      data.push(v);
+    }
+    // 补齐（0xEC, 0x11 交替）
+    let pad = 0;
+    while (data.length < totalData) {
+      data.push(pad++ % 2 ? 0x11 : 0xEC);
+    }
+
+    // ---- 纠错码
+    const ecLen = qrEccPerBlock(ver);
+    const blocks = qrBlocks(ver);
+    const ecc = [];
+    let off = 0;
+    for (const bcount of blocks) {
+      const chunk = data.slice(off, off + bcount);
+      off += bcount;
+      const poly = rsEncode(chunk, ecLen);
+      for (const e of poly) ecc.push(e);
+    }
+
+    // ---- 交织
+    const maxD = Math.max.apply(null, blocks);
+    const inter = [];
+    for (let i = 0; i < maxD; i++) {
+      for (let b = 0, o = 0; b < blocks.length; o += blocks[b], b++) {
+        if (i < blocks[b]) inter.push(data[o + i]);
+      }
+    }
+    for (let i = 0; i < ecLen; i++) {
+      for (let b = 0; b < blocks.length; b++) ecc[i + b * ecLen] !== undefined &&
+        inter.push(ecc[i + b * ecLen]);
+    }
+
+    // ---- 排布
+    const grid = [];
+    const reserved = [];
+    for (let y = 0; y < size; y++) {
+      grid.push(new Array(size).fill(0));
+      reserved.push(new Array(size).fill(false));
+    }
+    const put = (x, y, v) => {
+      if (x < 0 || y < 0 || x >= size || y >= size) return;
+      grid[y][x] = v ? 1 : 0;
+      reserved[y][x] = true;
+    };
+    // 定位图案
+    const finder = (ox, oy) => {
+      for (let y = -1; y <= 7; y++) {
+        for (let x = -1; x <= 7; x++) {
+          const xx = ox + x, yy = oy + y;
+          if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+          const on = (x >= 0 && x <= 6 && (y === 0 || y === 6)) ||
+                     (y >= 0 && y <= 6 && (x === 0 || x === 6)) ||
+                     (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+          put(xx, yy, on);
+        }
+      }
+    };
+    finder(0, 0); finder(size - 7, 0); finder(0, size - 7);
+
+    // 定时图案
+    for (let i = 8; i < size - 8; i++) {
+      put(i, 6, i % 2 === 0);
+      put(6, i, i % 2 === 0);
+    }
+    // 格式信息占位（先填 0，后面统一写）
+    for (let i = 0; i < 9; i++) {
+      if (!reserved[8][i]) put(i, 8, 0);
+      if (!reserved[i][8]) put(8, i, 0);
+    }
+    for (let i = 0; i < 8; i++) {
+      put(size - 1 - i, 8, 0);
+      put(8, size - 1 - i, 0);
+    }
+    // 版本信息（v7+）
+    if (ver >= 7) {
+      for (let i = 0; i < 18; i++) {
+        const a = size - 11 + (i % 3), b = Math.floor(i / 3);
+        put(a, b, 0); put(b, a, 0);
+      }
+    }
+
+    // ---- 数据填充（之字形）
+    let bitIdx = 0;
+    const totalBits = inter.length * 8;
+    let up = true;
+    for (let right = size - 1; right > 0; right -= 2) {
+      if (right === 6) right--;
+      for (let v = 0; v < size; v++) {
+        const y = up ? size - 1 - v : v;
+        for (let k = 0; k < 2; k++) {
+          const x = right - k;
+          if (reserved[y][x]) continue;
+          let bit = 0;
+          if (bitIdx < totalBits) {
+            bit = (inter[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1;
+          }
+          bitIdx++;
+          grid[y][x] = bit;
+        }
+      }
+      up = !up;
+    }
+
+    // ---- 掩码：逐个试，选惩罚分最低的
+    let best = null, bestScore = Infinity;
+    for (let mask = 0; mask < 8; mask++) {
+      const g = grid.map(r => r.slice());
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          if (reserved[y][x]) continue;
+          if (qrMask(mask, x, y)) g[y][x] ^= 1;
+        }
+      }
+      applyFormat(g, size, mask, ver);
+      const sc = qrPenalty(g, size);
+      if (sc < bestScore) { bestScore = sc; best = g; }
+    }
+    return best;
+  }
+
+  function qrDataCodewords(ver) {
+    const T = {
+      1: 16, 2: 28, 3: 44, 4: 64, 5: 86, 6: 108, 7: 124, 8: 154,
+      9: 182, 10: 216,
+    };
+    return T[ver];
+  }
+  function qrEccPerBlock(ver) {
+    const T = { 1: 10, 2: 16, 3: 26, 4: 18, 5: 24, 6: 16,
+                7: 18, 8: 22, 9: 22, 10: 26 };
+    return T[ver];
+  }
+  function qrBlocks(ver) {
+    const T = {
+      1: [1], 2: [1], 3: [1], 4: [2], 5: [2], 6: [4],
+      7: [4], 8: [2, 2], 9: [3, 2], 10: [4, 1],
+    };
+    return T[ver];
+  }
+
+  function qrMask(m, x, y) {
+    switch (m) {
+      case 0: return (x + y) % 2 === 0;
+      case 1: return y % 2 === 0;
+      case 2: return x % 3 === 0;
+      case 3: return (x + y) % 3 === 0;
+      case 4: return (Math.floor(y / 2) + Math.floor(x / 3)) % 2 === 0;
+      case 5: return ((x * y) % 2) + ((x * y) % 3) === 0;
+      case 6: return (((x * y) % 2) + ((x * y) % 3)) % 2 === 0;
+      case 7: return (((x + y) % 2) + ((x * y) % 3)) % 2 === 0;
+      default: return false;
+    }
+  }
+
+  function applyFormat(g, size, mask, ver) {
+    let data = (0 << 3) | mask;   // 纠错等级 M = 0b00
+    let v = data << 10;
+    for (let i = 14; i >= 10; i--) {
+      if ((v >> i) & 1 || i === 10) {
+        if ((v >> i) & 1) v ^= 0x537 << (i - 10);
+      }
+    }
+    // 简化：直接查表更稳
+    const FMT = [
+      0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0,
+    ];
+    const bits = FMT[mask];
+    const set = (x, y, b) => {
+      if (x >= 0 && y >= 0 && x < size && y < size) g[y][x] = b;
+    };
+    for (let i = 0; i < 15; i++) {
+      const b = (bits >> i) & 1;
+      if (i < 6) set(8, i, b);
+      else if (i < 8) set(8, i + 1, b);
+      else if (i === 8) set(7, 8, b);
+      else set(14 - i, 8, b);
+    }
+    for (let i = 0; i < 15; i++) {
+      const b = (bits >> i) & 1;
+      if (i < 8) set(size - 1 - i, 8, b);
+      else set(8, size - 15 + i, b);
+    }
+    set(8, size - 8, 1);   // 固定暗模块
+  }
+
+  function qrPenalty(g, size) {
+    let score = 0;
+    // 规则 1：连续同色
+    for (let y = 0; y < size; y++) {
+      let run = 1;
+      for (let x = 1; x < size; x++) {
+        if (g[y][x] === g[y][x - 1]) { run++; if (run === 5) score += 3; else if (run > 5) score++; }
+        else run = 1;
+      }
+    }
+    for (let x = 0; x < size; x++) {
+      let run = 1;
+      for (let y = 1; y < size; y++) {
+        if (g[y][x] === g[y - 1][x]) { run++; if (run === 5) score += 3; else if (run > 5) score++; }
+        else run = 1;
+      }
+    }
+    // 规则 2：2x2 同色块
+    for (let y = 0; y < size - 1; y++) {
+      for (let x = 0; x < size - 1; x++) {
+        const v = g[y][x];
+        if (v === g[y][x + 1] && v === g[y + 1][x] && v === g[y + 1][x + 1]) score += 3;
+      }
+    }
+    return score;
+  }
+
+  // Reed-Solomon（GF(256)，本原多项式 0x11D）
+  function rsEncode(data, ecLen) {
+    const exp = new Array(512), log = new Array(256);
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      exp[i] = x; log[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11D;
+    }
+    for (let i = 255; i < 512; i++) exp[i] = exp[i - 255];
+    const mul = (a, b) => (a === 0 || b === 0) ? 0 : exp[log[a] + log[b]];
+
+    let gen = [1];
+    for (let i = 0; i < ecLen; i++) {
+      const next = new Array(gen.length + 1).fill(0);
+      for (let j = 0; j < gen.length; j++) {
+        next[j] ^= gen[j];
+        next[j + 1] ^= mul(gen[j], exp[i]);
+      }
+      gen = next;
+    }
+    const buf = data.concat(new Array(ecLen).fill(0));
+    for (let i = 0; i < data.length; i++) {
+      const f = buf[i];
+      if (!f) continue;
+      for (let j = 0; j < gen.length; j++) {
+        buf[i + j] ^= mul(gen[j], f);
+      }
+    }
+    return buf.slice(data.length);
+  }
+
 
   // ---------------------------------------------------------------- 第三方登录
   //

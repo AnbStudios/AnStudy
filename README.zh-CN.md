@@ -356,11 +356,30 @@ python cleanup_test_data.py --apply   :: 清理测试账号（默认只做 dry-r
 
 ## 致谢
 
-### 视觉与交互参考
+### 液态玻璃 / Liquid Glass
 
-本项目（AnStudy）的「液态玻璃 (Liquid Glass)」UI 视觉风格与交互灵感，参考自
-XG 开发的开源项目 [Void-Craft-Launcher--VCL](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL)，
-本项目与 VCL 采用相同的 [AGPL-3.0](./LICENSE) 开源协议。
+本项目的「液态玻璃」效果**基于 XG 的实现改写**，原项目
+[Void-Craft-Launcher--VCL](https://github.com/XG-cyhilu/Void-Craft-Launcher--VCL)，
+同为 [AGPL-3.0](./LICENSE) 协议。
+
+具体用了原实现的这几部分：
+
+- **超椭圆（squircle）有符号距离函数** —— `sdSuperellipse(p, n, r)`
+- **指数衰减折射曲线** —— `fRefr(x) = 1 - b·(c·e)^(-d·x - a)`，
+  四个参数分别控制起点、幅度、基底和衰减速度。这条曲线是配置的核心，
+  多数同类实现用线性或二次衰减，原作者用的是非线性指数衰减
+- **可分离高斯模糊** —— 横纵两趟，7 次采样
+- **七种抖动掩码**与惩罚评分
+
+AnStudy 里做的改动：
+
+- 从 17 个可调参数裁到 3 个（模糊强度、折射强度、边缘高光）
+- 去掉拖动、缩放、背景选择等实验台交互
+- 尺寸改为跟随容器，不再响应鼠标
+- 背景从报纸改为低频渐变（高频内容折射后会挤成斑块）
+- 拿不到 WebGL2 时静默降级，不影响页面其余部分
+
+感谢 XG 把这个算法开源出来。
 
 ### 第三方组件
 
