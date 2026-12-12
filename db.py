@@ -3293,6 +3293,24 @@ def daily_streak(uid):
     return n
 
 
+def daily_recent_titles(limit=6):
+    """
+    最近出过的题目标题。给 AI 出题时做去重用。
+
+    只取标题不取全文 —— 喂全文占 token，而且模型只需要知道
+    「最近考过哪些知识点」就能避开。
+    """
+    init()
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT title FROM daily_challenges ORDER BY date DESC LIMIT ?",
+            (int(limit),)).fetchall()
+        return [r["title"] for r in rows if r["title"]]
+    except Exception:
+        return []
+
+
 def daily_pick_builtin(date_str):
     """从内置题库里按日期稳定地挑一道（同一天永远是同一道）。"""
     if not DAILY_BUILTIN:

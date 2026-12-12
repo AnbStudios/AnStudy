@@ -536,7 +536,7 @@ def _cut_around(text, q, limit=160, lead=40):
 
 
 # ================================================================ 每日一题：AI 出题
-def _daily_generate(date_str):
+def _daily_generate(date_str, _attempt=0):
     """
     让 AI 出一道单选题。失败抛异常，调用方会退回内置题库。
 
@@ -544,28 +544,138 @@ def _daily_generate(date_str):
     不给约束的话模型会反复出同一类题（导数、时间复杂度），三天就腻了。
     """
     import datetime as _dt
-    seed = int(hashlib.sha256(("daily:" + date_str).encode()).hexdigest()[:6], 16)
+    # 重试时换 seed，否则每次都是同一道题
+    _salt = "daily:" + date_str + ((":" + str(_attempt)) if _attempt else "")
+    seed = int(hashlib.sha256(_salt.encode()).hexdigest()[:6], 16)
+    # 出题池只留「答案可从题干推出」的学科。
+    #
+    # 历史、语文文言文这类靠记忆具体事实的已经剔除：模型的记忆
+    # 本身可能错，而自检查不出（它不知道自己记错了）。
+    # 实际翻过的车：铍的周期说错、罗马共和国结束年份说错，
+    # 两题的 selfCheck 都是全 YES。
+    # 保留的这十个，答案靠规则/公式/语法推，不靠背。
     subjects = ["算法与数据结构", "高等数学", "英语语法或词汇", "物理",
                 "化学", "逻辑推理", "概率统计", "计算机基础",
-                "语文/文言文", "历史", "经济常识", "编程语言细节"]
+                "经济常识", "编程语言细节"]
     subject = subjects[seed % len(subjects)]
     level = ["easy", "medium", "hard"][(seed // 7) % 3]
 
     prompt = (
-        "出一道具educational价值的单选题，用于学习论坛的每日一题。\n"
+        "出一道单选题，用于学习论坛的每日一题。\n"
         "主题：%s\n难度：%s\n\n"
-        "硬性要求：\n"
+
+        "== 第一步：先定考点 ==\n"
+        "想清楚这道题考哪一个具体知识点，只能有一个。\n"
+        "例如：英语语法题的考点是「状语」「谓语动词」「时态」「非谓语」之一；\n"
+        "理科题是「加速度定义」「周期表位置」「时间复杂度」之一。\n"
+        "考点要写进 focus 字段。\n\n"
+
+        "== 第二步：选项必须同质 ==\n"
+        "四个选项必须是同一语法范畴/同一类量纲，彼此可以互相替换。\n"
+        "· 问「哪个词作状语」→ 四个选项全是副词或副词短语\n"
+        "· 问「哪个是谓语动词」→ 四个选项全是动词形式\n"
+        "· 问「哪种时态」→ 四个选项全是同一动词的不同时态\n"
+        "· 问「加速度是多少」→ 四个选项全是同一量纲的数值\n"
+        "如果选项里混了不同范畴的东西，这道题无解，重新出。\n\n"
+
+        "== 第三步：解析必须和答案严丝合缝 ==\n"
+        "解析要能一步步推出你选的那个选项，中间不能跳步，不能自相矛盾。\n"
+        "英语语法题特别注意：\n"
+        "· goes 是第三人称单数现在时，不是原形；原形是 go\n"
+        "· went 是过去式，is going 是现在进行时，will go 是一般将来时\n"
+        "· often / always / usually 这类频率副词是状语，动词才是谓语\n"
+        "· 「often 和动词原形连用」这种说法只在一般现在时第一/二人称成立,\n"
+        "  第三人称单数要用 goes\n"
+        "解析里如果出现数字计算，算出来的值必须等于你选的那个选项。\n\n"
+
+        "== 第四步：SELF-CHECK（必须逐条回答，答不上就重新出题）==\n"
+        "出完之后，自己在心里过这四问：\n"
+        "  Q1 题干问的那个东西，真的在选项里吗？\n"
+        "  Q2 四个选项是不是同一类？（如果题干问状语而选项是动词，Q2 就是 NO）\n"
+        "  Q3 按解析的推理，能推出 answer 指向的那个选项吗？\n"
+        "  Q4 解析里有没有和答案矛盾的句子？\n"
+        "  Q5 题目里出现的每个可核查事实（元素周期表位置、年份、\n"
+        "     公式、常量、人名、事件名称），你都能独立确认它是对的？\n"
+        "     反例：说「铍在第三周期第 IIA 族」—— 错，铍是第二周期，\n"
+        "     第三周期 IIA 是镁。这类错误内部完全自洽，只能靠核事实发现。\n"
+        "     如果某个事实你拿不准，换一道题，不要赌。\n"
+        "五问全是 YES 才输出。任何一条是 NO，就重新想一道，\n"
+        "把你自检的结论写进 selfCheck 字段。\n\n"
+
+        "== 题目本身必须成立 ==\n"
+        "出完自检之前，先确认这道题在物理/逻辑上是可解的：\n"
+        "· 题干给的条件够不够算出答案？\n"
+        "  反例：说「2kg 的物体撞一个静止物体，求碰后速度」，\n"
+        "  但没给静止物体的质量 —— 缺条件，题目无解。\n"
+        "  要么补上质量，要么改成「等质量物体」这种能推的表述。\n"
+        "· 选项必须是实打实的内容，不能是 A/B/C/D 这种占位符。\n"
+        "  反例：题干写「A. 甲事件-乙事件-丙事件 B. ...」，\n"
+        "  选项却只写「A」「B」「C」「D」—— 这是格式错误，\n"
+        "  选项要直接把完整内容写出来。\n"
+        "· 历史/事实类要特别小心，这是最容易出错的一类。\n"
+        "  模型的记忆可能本身就错，而且自检查不出来。\n"
+        "  所以优先出「材料推导型」而不是「记忆型」：\n"
+        "  ✗ 记忆型：「哪个事件发生在公元前 476 年」—— 需要背，容易错\n"
+        "  ✓ 推导型：「材料记载甲在乙之后、丙在甲之前，问正确排序」\n"
+        "     —— 条件全在题干里，不依赖外部史实\n"
+        "  如果一定要出记忆型，题目里最多只能出现一个需要记忆的事实点，\n"
+        "  而且你得对它非常有把握。宁可换成推导型。\n"
+        "  已知真实翻车案例：「罗马共和国结束于公元前476年」——错，\n"
+        "  罗马共和国结束是前 27 年，前 476 年灭亡的是西罗马帝国。\n\n"
+
+        "== 避免「多解」问法 ==\n"
+        "「哪个能…」「通常用哪个…」这类问法天然有多解，四选一会变得没有意义。\n"
+        "反例 1：「哪种遍历方式在二叉树中是递归实现的」\n"
+        "        —— 前序/中序/后序/层次都能递归实现，四个答案都对\n"
+        "反例 2：「哪个数据结构用于实现栈」\n"
+        "        —— 数组和链表都能实现，答案给数组，链表也说得往\n"
+        "改法：把问题收窄到只有一个正确答案。\n"
+        "  ✓「哪种遍历方式按 根-左-右 的顺序访问节点」→ 前序\n"
+        "  ✓「基于数组实现栈时，push 操作的时间复杂度是多少」→ O(1)\n"
+        "  ✓「以下哪种排序算法在最坏情况下时间复杂度是 O(n^2) 且稳定」→ 插入排序\n"
+        "出题前自问：这道题的四个选项里，我能明确说出另外三个为什么错吗？\n"
+        "说不出来就说明有歧义，换一道。\n\n"
+
+        "== 硬性约束 ==\n"
         "1. 恰好 4 个选项，只有一个正确\n"
         "2. 题目必须能被验证，不要出主观题、时事题、娱乐题\n"
-        "3. 不要设计算量巨大的题（这不是考试）\n"
-        "4. 解释要讲清楚「为什么」，而不只是重复答案\n"
+        "3. 不要设计算量巨大的题\n"
+        "4. 解析要讲清楚「为什么」，而不只是重复答案\n"
         "5. 只输出 JSON，不要 markdown 代码块，不要任何别的字\n\n"
-        "JSON 格式：\n"
-        '{"title": "八个字以内的标题", "body": "题干", '
-        '"options": ["A", "B", "C", "D"], "answer": 0, '
-        '"explain": "解析", "difficulty": "%s"}\n'
-        "answer 是正确选项的下标（0-3）。"
+
+        "JSON 格式（下面是一个完整示例，照这个结构填你自己的内容）：\n"
+        '{"title": "词性辨析", '
+        '"focus": "副词作状语", '
+        '"body": "下列哪个词在句中作状语？She __often__ to the library.", '
+        '"options": ["often", "goes", "went", "is going"], '
+        '"answer": 0, '
+        '"explain": "often 是频率副词，修饰谓语动词 goes，在句中作状语。", '
+        '"selfCheck": {"q1_askedInOptions": "YES", '
+        '"q2_sameCategory": "YES", '
+        '"q3_explainMatchesAnswer": "YES", '
+        '"q4_noContradiction": "YES", '
+        '"q5_factsVerified": "YES"}, '
+        '"difficulty": "%s"}\n\n'
+        "字段说明：\n"
+        "· answer 是正确选项的下标，0 表示第一个选项\n"
+        "· focus 写这道题考的那个知识点，一句话\n"
+        "· selfCheck 四个字段只填 YES 或 NO，不要写理由，不要嵌套\n"
+        "  任何一个填了 NO 就重新出题，不要输出"
     ) % (subject, level, level)
+
+    # 把日期和最近出过的标题一起喂进去。
+    #
+    # 只靠 seed 决定学科+难度的话，10 个学科 × 3 难度只有 30 种组合，
+    # 连出几天必然撞车（实测 03-02 和 03-03 出了两道完全一样的元素符号题）。
+    # 让模型看到「最近出过什么」，它自己会避开。
+    try:
+        _recent = db_mod.daily_recent_titles(6)
+    except Exception:
+        _recent = []
+    if _recent:
+        prompt += ("\n== 最近已出过的题（不要重复这些，换一个角度）==\n"
+                   + "\n".join("· " + t for t in _recent) + "\n")
+    prompt += "\n今天是 %s，请出一道和上面都不同的题。\n" % date_str
 
     ok, text, _meta = ai.ask(prompt, "请出题。", api_key=None, max_tokens=800)
     if not ok:
@@ -587,12 +697,137 @@ def _daily_generate(date_str):
         raise RuntimeError("题干太短")
     return {
         "title": str(obj.get("title") or subject)[:40],
+        "focus": str(obj.get("focus") or "")[:60],
         "body": body[:400],
         "options": [str(o)[:120] for o in opts],
         "answer": ans,
         "explain": str(obj.get("explain") or "")[:600],
         "difficulty": level,
+        "selfCheck": obj.get("selfCheck") or {},
     }
+
+
+def _daily_selfcheck(obj):
+    """
+    出题结果的第二道闸。
+
+    返回 (ok, reason)
+
+    这里查的是「代码能查的」，prompt 里的 selfCheck 查的是
+    「代码查不了的语义矛盾」。两层都不通过就重新生成。
+    """
+    # ---- 1. focus 必须有
+    focus = str(obj.get("focus") or "").strip()
+    if len(focus) < 2:
+        return False, "缺 focus（没写考什么知识点）"
+
+    # ---- 2. selfCheck 四问必须全 YES
+    sc = obj.get("selfCheck")
+    if not isinstance(sc, dict):
+        return False, "缺 selfCheck"
+    for k in ("q1_askedInOptions", "q2_sameCategory",
+              "q3_explainMatchesAnswer", "q4_noContradiction",
+              "q5_factsVerified"):
+        v = str(sc.get(k) or "").strip().upper()
+        if not v.startswith("YES"):
+            return False, "selfCheck.%s 没通过：%s" % (k, v[:40] or "空")
+
+    text = (str(obj.get("body") or "") + " " + str(obj.get("explain") or ""))
+
+    # ---- 3. 英语语法：时态/词形常见错误
+    #
+    # 这一组对应实际翻过的车：
+    #   「goes 应该和动词原形一起使用」—— goes 是三单
+    #   「went 是原形」—— went 是过去式
+    TENSE_TRAPS = [
+        (r"goes.{0,12}(动词)?原形", "把 goes 当动词原形（goes 是三单）"),
+        (r"went.{0,8}(动词)?原形", "把 went 当动词原形（went 是过去式）"),
+        (r"is\s+going.{0,8}(动词)?原形", "把 is going 当原形"),
+        (r"will\s+go.{0,8}(动词)?原形", "把 will go 当原形"),
+        (r"原形.{0,8}goes", "「原形」后面接 goes（应是 go）"),
+    ]
+    for pat, why in TENSE_TRAPS:
+        if re.search(pat, text, re.I):
+            return False, "解析有时态错误：" + why
+
+    # ---- 4. 数值题：解析里的关键等式要能推出答案
+    #
+    # 抓 12-11 那类：解析算出 3.33，答案标 5。
+    opts = [str(o) for o in (obj.get("options") or [])]
+    try:
+        ans = int(obj.get("answer"))
+    except (TypeError, ValueError):
+        return False, "answer 不是数字"
+    if not (0 <= ans < len(opts)):
+        return False, "answer 越界"
+
+    ans_text = opts[ans]
+    # 取选项里的第一个数字
+    m_ans = re.search(r"-?\d+(?:\.\d+)?", ans_text)
+    explain = str(obj.get("explain") or "")
+
+    if m_ans:
+        ans_val = m_ans.group(0)
+        # 解析里有没有「= 数字」或「≈ 数字」
+        eqs = re.findall(r"[=≈]\s*(-?\d+(?:\.\d+)?)", explain)
+        if eqs:
+            # 解析算出的最后（或唯一）一个值
+            calc = eqs[-1]
+            try:
+                near = abs(float(calc) - float(ans_val)) <= max(
+                    0.02, abs(float(ans_val)) * 0.02)
+            except ValueError:
+                near = True
+            if not near:
+                return False, ("解析算出 %s，答案选项是 %s —— 对不上"
+                               % (calc, ans_val))
+
+    # ---- 4.5 选项不能是占位符
+    #
+    # 实际抓到过：题干写「A. 甲-乙-丙  B. 甲-丙-乙」，选项只写「A」「B」。
+    # 这种题的选项本身没有内容，点开只看到字母。
+    letters_only = ("A", "B", "C", "D", "A.", "B.", "C.", "D.",
+                    "选项A", "选项B", "选项C", "选项D")
+    for o in opts:
+        if str(o).strip() in letters_only:
+            return False, "选项是占位符（%s），应该写完整内容" % str(o).strip()
+
+    # ---- 5. 解析里不能自己说某个选项错、答案却指向它
+    #
+    # 「选项 B（5m/s²）是错误的」+ answer=1（B）这种
+    letters = "ABCD"
+    for i, ch in enumerate(letters):
+        pat = r"选项\s*%s[^。；\n]{0,40}?(错误|不对|不正确)" % ch
+        if re.search(pat, explain):
+            if i == ans:
+                return False, "解析说选项 %s 错，但答案就是 %s" % (ch, ch)
+
+    return True, ""
+
+
+def _daily_generate_checked(date_str, tries=3):
+    """
+    带自检重试的出题。
+
+    每次失败换一个 seed 偏移重新生成 —— 同一个 seed 会得到
+    同一道题，重试没意义。
+    """
+    last = ""
+    for i in range(tries):
+        try:
+            obj = _daily_generate(date_str, _attempt=i)
+        except Exception as e:
+            last = str(e)[:120]
+            continue
+        ok, why = _daily_selfcheck(obj)
+        if ok:
+            if i > 0:
+                print("   [daily] 第 %d 次重试通过（%s）" % (i + 1, date_str),
+                      flush=True)
+            return obj
+        last = why
+        print("   [daily] 第 %d 次自检不过：%s" % (i + 1, why), flush=True)
+    raise RuntimeError("出题自检连续失败：" + (last or "未知"))
 
 
 def _parse_json_loose(text):
@@ -613,6 +848,19 @@ def _parse_json_loose(text):
         t = t[i:j + 1]
     try:
         return json.loads(t)
+    except Exception:
+        pass
+
+    # 第二道：修常见的坏法。
+    #
+    # 实际遇到过的：模型把说明文字也当成了值，产出
+    #   "q1_askedInOptions": "YES/NO 及一句理由": "YES 理由..."
+    # 两个冒号，非法。这里把中间那段没有价值的说明去掉。
+    t2 = re.sub(r'"([^"]+)"\s*:\s*"[^"]{0,40}?"\s*:\s*"', r'"\1": "', t)
+    # 去掉对象/数组末尾多余的逗号
+    t2 = re.sub(r",\s*([}\]])", r"\1", t2)
+    try:
+        return json.loads(t2)
     except Exception:
         return None
 
@@ -1582,7 +1830,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cfg = ai.load_config()
                 if cfg.get("enabled") and ai.is_configured(None):
                     try:
-                        gen = _daily_generate(date_str)
+                        # 带自检重试：prompt 让模型自检，这里再用代码验一遍，
+                        # 两层都过才落库。连续 3 次不过就退回内置题库。
+                        gen = _daily_generate_checked(date_str)
                     except Exception:
                         traceback.print_exc()
                         gen = None
