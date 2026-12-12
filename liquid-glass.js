@@ -127,7 +127,7 @@ var FS_GLASS = [
   //
   // 逐项对照：
   //   形状      pow 1.00 / w 520 / h 400
-  //   模糊噪点  iters 1 / radius 1.2 / down 0.50 / noise 0.060
+  //   模糊噪点  iters 1 / radius 1.2 / down 0.50 / noise 0.025
   //   折射      fpow 1.00 / a 0.70 / b 2.30 / c 5.20 / d 6.90
   //   边缘高光  glowW 0.32 / glowB 0.00 / ge0 0.09 / ge1 0.00 / tint 0.05
   //
@@ -152,7 +152,7 @@ var FS_GLASS = [
     iters: 1,
     radius: 1.2,
     down: 0.50,
-    noise: 0.060,
+    noise: 0.025,
     fpow: 1.00,
     a: 0.70, b: 2.30, c: 5.20, d: 6.90,
     glowW: 0.32,
