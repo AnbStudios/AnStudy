@@ -878,7 +878,33 @@
   .learn-empty { font-size: 13px; color: var(--muted, #7b8798); padding: 10px 0; }
   @media (max-width: 620px) { .learn-chart-wrap { height: 130px; } }
 
-  /* ---- 知识脑图 ---- */
+  /* ---- 搜索命中信号 ----
+   只在搜索时出现，告诉用户「为什么这篇会被搜到」。
+   三种强度：标题命中（最重）、正文多次、正文一次 / 代码块内。 */
+.hit-badge {
+  display: inline-block;
+  margin: 2px 0 5px;
+  padding: 1px 8px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  border-radius: 999px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .09);
+  white-space: nowrap;
+}
+.hit-badge.hit-strong {
+  color: #ffd479;
+  background: rgba(255, 200, 80, .12);
+  border-color: rgba(255, 200, 80, .30);
+}
+.hit-badge.hit-code {
+  color: #8ec9ff;
+  background: rgba(90, 170, 255, .11);
+  border-color: rgba(90, 170, 255, .26);
+}
+
+/* ---- 知识脑图 ---- */
   .mmd-wrap { margin-top: 14px; padding: 14px 16px; }
   .mmd-head {
     display: flex; align-items: center; gap: 10px; margin-bottom: 10px;

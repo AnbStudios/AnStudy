@@ -31,7 +31,7 @@ xxwz/
 ├── web_search.py / rag.py  web search / in-site retrieval
 ├── colorlog.py             coloured terminal output
 ├── content_policy.py       content policy
-├── tests/                  39 self-test suites, 1,882 assertions
+├── tests/                  43 self-test suites, 2,024 assertions
 ├── tools/                  dev tools (push, package, cleanup, migrate)
 ├── assets/                 icons
 └── vendor/                 third-party (KaTeX, highlight.js, Mermaid)
@@ -85,7 +85,7 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 |---------|--------|
 | Posts & replies | Title, body, category, up to 6 tags, threaded replies |
 | Categories | 24 across general, sciences and humanities |
-| Search | Full-text over title, body, tags and author, plus category/tag/author filters and 3 sort modes |
+| Search | Full-text over title, body, tags and author, plus category/tag/author filters and 3 sort modes. Snippets are cut around the match, not from the top of the post, and each card reports where it hit (title / body ×N / inside a code block) |
 | Images | Up to 9 per post, 5 MB each. Paste, drag-drop, or pick. Type detected from file header |
 | Video | One per post, up to 80 MB, streamed upload with real progress |
 | Attachments | Up to 6 files, 25 MB each. Text files are extracted and fed to the AI tools |
@@ -98,6 +98,7 @@ Zero runtime dependencies. Everything ships in the repo — KaTeX assets are ven
 | Achievements | 12 badges (posts / streak / accepted / focus / flashcards) |
 | Points shop | Pin a post, glow a title, undo a dislike, double check-in, limited badges |
 | Full-text search | SQLite FTS5 with CJK bigram tokenising, hits highlighted |
+| Search snippets | Snippets are cut around the match with a leading ellipsis, not from the top of the post. Each card states where it hit: **title** / **body xN** / **inside a code block · open to view** |
 | Syntax highlighting | Bundled highlight.js 11 (36 languages, offline), dark theme with VS Code Dark+ colors, copy / run on every block |
 | Code sandbox | `html` / `js` blocks get a **Run** button that renders in an isolated iframe |
 | Knowledge graph | Posts, tags, authors and categories as a force-directed network. Hand-written layout, no D3 |
@@ -187,7 +188,7 @@ xxwz/
 ├── data/               SQLite database          (git-ignored)
 ├── uploads/            User media               (git-ignored)
 ├── ai_config.json      AI keys                  (git-ignored)
-└── selftest_*.py       39 test suites
+└── selftest_*.py       43 test suites
 ```
 
 ---
@@ -264,7 +265,7 @@ The API key is **never** sent to the browser — the admin panel only receives a
 
 ## Testing
 
-39 test suites, 1,882 checks:
+43 test suites, 2,024 checks:
 
 ```bat
 python selftest.py               :: core
@@ -292,6 +293,7 @@ Most suites start or use a running server on `http://127.0.0.1:8921`. Point them
 - **Local AI needs Ollama** — the local engine requires Ollama running with the configured model pulled
 - **One search provider** — web search uses a single public search page
 - **Keyword retrieval, not vectors** — forum Q&A uses weighted token matching; good for thousands of posts, not millions
+- **Snippets locate a passage, not a line** - excerpts strip code blocks and tables first, so a term living entirely inside a code block makes the snippet fall back to nearby prose and the card reads "inside a code block". Open the post for the exact spot
 - **No installer or container** — installation is "have Python, run the launcher"
 
 ---

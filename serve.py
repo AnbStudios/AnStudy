@@ -395,7 +395,7 @@ def notify_mentions(text, by_user, post, replyId="", link=""):
     return n
 
 
-def _excerpt(body, limit=160):
+def _excerpt(body, q="", limit=160):
     """
     从正文生成列表页的摘要。
 
@@ -435,7 +435,103 @@ def _excerpt(body, limit=160):
     text = re.sub(r"\s+", " ", text).strip()
     if not text:
         return ""
-    return text[:limit] + ("…" if len(text) > limit else "")
+    return _cut_around(text, q, limit)
+
+
+def _hit_flags(title, body, q):
+    """
+    搜索时给每条结果附上命中信号。
+
+    为什么值得两个字段：
+      hitTitle —— 标题命中比正文命中重得多，用户搜「锁」时，
+                  标题叫《死锁检测》的帖子应该比正文里提了一句的排前面看得见
+      hitCount —— 正文里出现几次，说明这篇是不是专门讲这个的
+
+    都不改排序（排序归 db.list_posts 的 FTS rank 管），
+    只是让列表卡片能显示出来，用户自己判断该点哪个。
+    """
+    q = (q or "").strip().lower()
+    if not q:
+        return False, 0
+    t = (title or "").lower()
+    b = (body or "").lower()
+    return (q in t), b.count(q)
+
+
+def _hit_in_code(body, q):
+    """
+    命中点是不是在代码块 / 表格里。
+
+    摘要会整段删掉代码块，于是「命中 1 次但摘录里看不到」——
+    用户会以为摘要坏了。标明一下：这个词出现在代码里，
+    想看就点进详情页。比默默不显示诚实。
+    """
+    q = (q or "").strip().lower()
+    if not q:
+        return False
+    b = str(body or "")
+    # 摘掉代码块后还剩不剩这个词
+    plain = re.sub(r"```[\s\S]*?```", " ", b).lower()
+    if q in (body or "").lower() and q not in plain:
+        return True
+    return False
+
+
+def _partial_find(text, q, min_len=2):
+    """
+    在 text 里找 q 的最长可用片段，返回位置；找不到返回 -1。
+
+    为什么需要：搜索词常常整段落在代码块或表格里，
+    而这两类内容在摘要清洗时被整段删掉 —— 完整词当然找不到。
+    但那个段落通常还有正文说明，退到两字片段就能定位。
+
+    从最长的片段开始试，命中就返回，保证定位尽量准。
+    """
+    q = (q or "").strip()
+    n = len(q)
+    if n <= min_len:
+        return -1
+    low = text.lower()
+    # 先试长片段，逐步缩短到 min_len
+    for size in range(n - 1, min_len - 1, -1):
+        for off in range(0, n - size + 1):
+            piece = q[off:off + size].lower()
+            if not piece.strip():
+                continue
+            pos = low.find(piece)
+            if pos >= 0:
+                return pos
+    return -1
+
+
+def _cut_around(text, q, limit=160, lead=40):
+    """
+    截摘要时让搜索词出现在可见范围内。
+
+    为什么需要这个：帖子动辄两三千字，搜索词常常命中在第 1500 字，
+    而摘要只取前 160 字 —— 用户看到一张卡片，里面完全没有自己搜的词，
+    会以为搜错了，回头再翻一遍结果。
+
+    做法：找到第一个命中的位置，从它前面 lead 个字开始切。
+    lead=40 留出上下文，太靠前就退到 0，太靠后就从命中点起。
+
+    命中不到（或没有搜索词）就退回原来的「从开头切」。
+    """
+    q = (q or "").strip()
+    if not q:
+        return text[:limit] + ("…" if len(text) > limit else "")
+    pos = text.lower().find(q.lower())
+    if pos < 0:
+        # 完整词找不到是常态：命中点可能在代码块里，而代码块在清洗时整段丢了。
+        # 这时退一步，找词里的任意两个字 —— 中文两字片段还能定位到同一段落。
+        pos = _partial_find(text, q)
+    if pos < 0:
+        return text[:limit] + ("…" if len(text) > limit else "")
+    start = max(0, pos - lead)
+    piece = text[start:start + limit]
+    head = "…" if start > 0 else ""
+    tail = "…" if start + limit < len(text) else ""
+    return head + piece + tail
 
 
 # ================================================================ 每日一题：AI 出题
@@ -1380,22 +1476,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 author=q.get("author", ""), page=q.get("page", 1),
                 size=q.get("size", 20), sort=q.get("sort", "active"),
             )
-            page["posts"] = [{
-                "id": p["id"], "title": p["title"],
-                "excerpt": _excerpt(p.get("body", "")),
-                "category": p.get("category"), "tags": p.get("tags", []),
-                "name": p.get("name"), "uid": p.get("uid"),
-                "createdAt": p.get("createdAt"), "lastReplyAt": p.get("lastReplyAt"),
-                "replyCount": p.get("replyCount", 0),
-                # 商店买的置顶也算置顶：前端靠 pinned 决定显示不显示 📌，
-                # 所以这里合并判断 —— 否则买了置顶但列表里看不出置顶了
-                "pinned": bool(p.get("pinned")) or int(p.get("pinnedUntil") or 0) > 0,
-                "pinnedUntil": int(p.get("pinnedUntil") or 0),
-                "locked": bool(p.get("locked")),
-                # 「已解决」标签需要这两个字段，列表页才能显示
-                "kind": p.get("kind") or "discuss",
-                "solvedAt": int(p.get("solvedAt") or 0),
-            } for p in page["posts"]]
+            _q = q.get("q", "")
+
+            def _card(p):
+                """列表卡片。命中信号算一次、复用两次。"""
+                ht, hc = _hit_flags(p.get("title"), p.get("body"), _q)
+                return {
+                    "id": p["id"], "title": p["title"],
+                    "excerpt": _excerpt(p.get("body", ""), q=_q),
+                    # 搜索命中信号。非搜索请求时恒为 (False, 0)，
+                    # 前端据此决定要不要显示「命中 3 次」。
+                    "hitTitle": ht,
+                    "hitCount": hc,
+                    # 命中藏在代码块里：摘录看不到，但详情页有
+                    "hitInCode": _hit_in_code(p.get("body"), _q),
+                    "category": p.get("category"), "tags": p.get("tags", []),
+                    "name": p.get("name"), "uid": p.get("uid"),
+                    "createdAt": p.get("createdAt"),
+                    "lastReplyAt": p.get("lastReplyAt"),
+                    "replyCount": p.get("replyCount", 0),
+                    # 商店买的置顶也算置顶：前端靠 pinned 决定显示不显示 📌，
+                    # 所以这里合并判断 —— 否则买了置顶但列表里看不出置顶了
+                    "pinned": bool(p.get("pinned"))
+                              or int(p.get("pinnedUntil") or 0) > 0,
+                    "pinnedUntil": int(p.get("pinnedUntil") or 0),
+                    "locked": bool(p.get("locked")),
+                    # 「已解决」标签需要这两个字段，列表页才能显示
+                    "kind": p.get("kind") or "discuss",
+                    "solvedAt": int(p.get("solvedAt") or 0),
+                }
+
+            page["posts"] = [_card(p) for p in page["posts"]]
             return self._ok(**page)
 
         if path == "/api/post":

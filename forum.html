@@ -4714,6 +4714,26 @@ vague | adj. 模糊的"></textarea>
       $('pager').innerHTML = '';
       return;
     }
+  // 搜索命中信号。
+  // 只在搜索时出现：标题命中 > 正文多次 > 正文一次 > 藏在代码里。
+  // 非搜索请求时后端给的都是 false/0，这里直接返回空串，卡片不长个子。
+  function hitBadge(p) {
+    if (!p) return '';
+    if (p.hitTitle) {
+      return '<div class="hit-badge hit-strong">标题命中</div>';
+    }
+    const n = Number(p.hitCount || 0);
+    if (n >= 2) {
+      return '<div class="hit-badge">正文命中 ' + n + ' 次</div>';
+    }
+    if (n === 1) {
+      return p.hitInCode
+        ? '<div class="hit-badge hit-code">命中在代码块内 · 点开查看</div>'
+        : '<div class="hit-badge">正文命中</div>';
+    }
+    return '';
+  }
+
     $('postList').innerHTML = items.map(p => {
       const tags = (p.tags || []).slice(0, 3).map(t => '<span class="tag">#' + esc(t) + '</span>').join('');
       return '<article class="post-card glass" data-id="' + esc(p.id) + '">' +
@@ -4725,6 +4745,7 @@ vague | adj. 模糊的"></textarea>
         (p.pinned ? '<span class="pin">📌 </span>' : '') +
         (p.locked ? '<span class="lock">🔒 </span>' : '') + esc(p.title) + '</h3>' +
         '<div class="excerpt">' + esc(p.excerpt || '') + '</div>' +
+        hitBadge(p) +
         '<div class="meta"><span class="cat">' + esc(cats[p.category] || p.category || '综合') + '</span>' + tags +
         '<span>' + esc(p.name) + '</span><span class="dot"></span><span>' +
         timeAgo(p.lastReplyAt || p.createdAt) + '</span></div></div>' +
