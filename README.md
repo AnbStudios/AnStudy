@@ -31,7 +31,7 @@ xxwz/
 ├── web_search.py / rag.py  web search / in-site retrieval
 ├── colorlog.py             coloured terminal output
 ├── content_policy.py       content policy
-├── tests/                  43 self-test suites, 2,024 assertions
+├── tests/                  44 self-test suites, 2,146 assertions
 ├── tools/                  dev tools (push, package, cleanup, migrate)
 ├── assets/                 icons
 └── vendor/                 third-party (KaTeX, highlight.js, Mermaid)
@@ -188,7 +188,7 @@ xxwz/
 ├── data/               SQLite database          (git-ignored)
 ├── uploads/            User media               (git-ignored)
 ├── ai_config.json      AI keys                  (git-ignored)
-└── selftest_*.py       43 test suites
+└── selftest_*.py       44 test suites
 ```
 
 ---
@@ -265,7 +265,7 @@ The API key is **never** sent to the browser — the admin panel only receives a
 
 ## Testing
 
-43 test suites, 2,024 checks:
+44 test suites, 2,146 checks:
 
 ```bat
 python selftest.py               :: core

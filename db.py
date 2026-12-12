@@ -3629,3 +3629,294 @@ def due_summary(uid):
         "flash": counts["flash"],
         "due": counts["total"],
     }
+
+
+# ================================================================ 站点洞察
+#
+# 一次算完整张面板要的数据。
+#
+# 为什么不拆成多个接口：每个面板块都要扫表，拆开就是七八次往返 +
+# 七八次全表扫描。这里共用一个连接、一次请求返回。
+
+# 毫秒时间戳的表
+_MS_TABLES = ("posts", "replies", "focus_sessions", "review_logs")
+# 秒时间戳的表
+_SEC_TABLES = ("checkins", "daily_answers", "points_ledger")
+
+
+def _acct_users():
+    """
+    读账号表。db.py 不 import accounts —— accounts 反过来 import db，
+    顶层互相 import 会成环。所以这里在函数内 import。
+    """
+    try:
+        import accounts as _acct
+        return _acct.load_users() or {}
+    except Exception:
+        return {}
+
+
+def _day_expr(col, unit):
+    """把时间戳列转成本地日期字符串，unit: 'ms' | 's'"""
+    if unit == "ms":
+        return ("strftime('%%Y-%%m-%%d', %s/1000, 'unixepoch', 'localtime')" % col)
+    return ("strftime('%%Y-%%m-%%d', %s, 'unixepoch', 'localtime')" % col)
+
+
+def _fill_days(rows, days, key="day"):
+    """
+    把 GROUP BY 出来的稀疏日期补成连续序列。
+
+    没有数据的日子必须补 0 —— 否则前端折线图会把 12-01 和 12-05
+    直接连起来，看起来中间一直在活动。
+    """
+    import datetime as _dt
+    today = _dt.date.today()
+    buckets = {}
+    for r in rows:
+        buckets[r[key]] = r
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = (today - _dt.timedelta(days=i)).isoformat()
+        hit = buckets.get(d)
+        if hit:
+            out.append(dict(hit))
+        else:
+            out.append({key: d, "n": 0, "uv": 0})
+    return out
+
+
+def site_insights(days=30):
+    """
+    整张洞察面板的数据。
+
+    days 会被夹在 7..180。返回结构见 README 的「站点洞察」一节。
+    """
+    init()
+    try:
+        days = max(7, min(180, int(days)))
+    except (TypeError, ValueError):
+        days = 30
+    import time as _t
+    now = int(_t.time())
+    # 起点对齐到本地零点，否则「近 7 天」会从 6.4 天前开始算
+    import datetime as _dt
+    start_local = _dt.datetime.combine(
+        _dt.date.today() - _dt.timedelta(days=days - 1), _dt.time.min)
+    start_s = int(_t.mktime(start_local.timetuple()))
+    start_ms = start_s * 1000
+
+    conn = _connect()
+    out = {"days": days, "since": start_s}
+
+    # ---------------- KPI：总量（不随时间窗变）
+    def one(sql, args=()):
+        v = conn.execute(sql, args).fetchone()[0]
+        return int(v or 0)
+
+    kpi = {
+        "posts": one("SELECT COUNT(*) FROM posts"),
+        "replies": one("SELECT COUNT(*) FROM replies"),
+        "users": 0,
+        "tags": 0,
+        "focusMinutes": one("SELECT SUM(minutes) FROM focus_sessions WHERE done=1"),
+        "reviews": one("SELECT COUNT(*) FROM review_logs"),
+        "points": one("SELECT SUM(delta) FROM points_ledger"),
+        "checkins": one("SELECT COUNT(*) FROM checkins"),
+    }
+    # 用户数走 accounts.json，不在 SQLite 里
+    try:
+        users = _acct_users()
+        kpi["users"] = len(users)
+    except Exception:
+        pass
+    # 标签去重：tags 存 JSON 数组，只能读出来在 Python 里 set
+    try:
+        rows = conn.execute("SELECT tags FROM posts").fetchall()
+        seen = set()
+        for r in rows:
+            import json as _json
+            try:
+                for t in (_json.loads(r["tags"]) or []):
+                    if t:
+                        seen.add(str(t).lower())
+            except Exception:
+                pass
+        kpi["tags"] = len(seen)
+    except Exception:
+        pass
+    out["kpi"] = kpi
+
+    # ---------------- 时间窗内的增量
+    win = {
+        "posts": one("SELECT COUNT(*) FROM posts WHERE createdAt>=?", (start_ms,)),
+        "replies": one("SELECT COUNT(*) FROM replies WHERE createdAt>=?", (start_ms,)),
+        "reviews": one("SELECT COUNT(*) FROM review_logs WHERE createdAt>=?", (start_ms,)),
+        "focusMinutes": one("SELECT SUM(minutes) FROM focus_sessions"
+                            " WHERE done=1 AND startedAt>=?", (start_ms,)),
+        "checkins": one("SELECT COUNT(*) FROM checkins WHERE createdAt>=?", (start_s,)),
+        "points": one("SELECT SUM(delta) FROM points_ledger WHERE createdAt>=?", (start_s,)),
+    }
+    out["window"] = win
+
+    # ---------------- 每日发帖 / 回复
+    dp = conn.execute(
+        "SELECT %s AS day, COUNT(*) n FROM posts WHERE createdAt>=?"
+        " GROUP BY day" % _day_expr("createdAt", "ms"), (start_ms,)).fetchall()
+    dr = conn.execute(
+        "SELECT %s AS day, COUNT(*) n FROM replies WHERE createdAt>=?"
+        " GROUP BY day" % _day_expr("createdAt", "ms"), (start_ms,)).fetchall()
+    pmap = {r["day"]: int(r["n"]) for r in dp}
+    rmap = {r["day"]: int(r["n"]) for r in dr}
+    daily = _fill_days([{"day": d, "n": 0} for d in pmap], days)
+    for item in daily:
+        d = item["day"]
+        item["posts"] = pmap.get(d, 0)
+        item["replies"] = rmap.get(d, 0)
+        item["n"] = item["posts"] + item["replies"]
+    out["daily"] = daily
+
+    # ---------------- 活跃热力图：每天「几个人」×「多少事」
+    #
+    # 三张表合并算。UNION ALL 之后按 (day, uid) 去重，
+    # 再 GROUP BY day 拿 uv 和总事件数。
+    act_sql = """
+      SELECT day, COUNT(DISTINCT uid) uv, COUNT(*) n FROM (
+        SELECT %s AS day, uid FROM posts WHERE createdAt>=?
+        UNION ALL
+        SELECT %s AS day, uid FROM replies WHERE createdAt>=?
+        UNION ALL
+        SELECT %s AS day, uid FROM focus_sessions WHERE startedAt>=?
+        UNION ALL
+        SELECT %s AS day, uid FROM review_logs WHERE createdAt>=?
+        UNION ALL
+        SELECT %s AS day, uid FROM checkins WHERE createdAt>=?
+      ) GROUP BY day
+    """ % (
+        _day_expr("createdAt", "ms"), _day_expr("createdAt", "ms"),
+        _day_expr("startedAt", "ms"), _day_expr("createdAt", "ms"),
+        _day_expr("createdAt", "s"),
+    )
+    act = conn.execute(act_sql, (start_ms, start_ms, start_ms, start_ms,
+                                 start_s)).fetchall()
+    amap = {r["day"]: r for r in act}
+    heat = []
+    for i in range(days - 1, -1, -1):
+        d = (_dt.date.today() - _dt.timedelta(days=i)).isoformat()
+        r = amap.get(d)
+        heat.append({
+            "day": d,
+            "uv": int(r["uv"]) if r else 0,
+            "n": int(r["n"]) if r else 0,
+        })
+    out["heat"] = heat
+
+    # ---------------- 分类分布（环形图 1）
+    cats = conn.execute(
+        "SELECT COALESCE(category,'general') c, COUNT(*) n FROM posts"
+        " GROUP BY c ORDER BY n DESC").fetchall()
+    out["categories"] = [{"key": r["c"], "n": int(r["n"])} for r in cats]
+
+    # ---------------- 学习方式分布（环形图 2）
+    #
+    # 四种卡各自一张表，不是同一个 kind 字段，只能查四次。
+    kinds = []
+    for key, table in (("word", "word_cards"), ("text", "text_cards"),
+                       ("flash", "flashcards")):
+        n = one("SELECT COUNT(*) FROM %s" % table)
+        if n:
+            kinds.append({"key": key, "n": n})
+    n = one("SELECT COUNT(*) FROM daily_answers")
+    if n:
+        kinds.append({"key": "daily", "n": n})
+    out["studyKinds"] = kinds
+
+    # ---------------- 帖子类型（环形图 3）：讨论 / 提问 / 已解决
+    kind_rows = conn.execute(
+        "SELECT COALESCE(kind,'discuss') k,"
+        " SUM(CASE WHEN solvedAt>0 THEN 1 ELSE 0 END) solved,"
+        " COUNT(*) n FROM posts GROUP BY k").fetchall()
+    kp = {"discuss": 0, "question": 0, "solved": 0}
+    for r in kind_rows:
+        if r["k"] == "question":
+            kp["question"] += int(r["n"]) - int(r["solved"] or 0)
+            kp["solved"] += int(r["solved"] or 0)
+        else:
+            kp["discuss"] += int(r["n"])
+    out["postKinds"] = [{"key": k, "n": v} for k, v in kp.items() if v]
+
+    # ---------------- 标签 Top 12
+    #
+    # 标签存在 JSON 数组里，SQL 侧拆不开，只能取出来在 Python 里数。
+    # 这里的成本是「帖子数量 × 每帖标签数」，几千帖是毫秒级。
+    import json as _json
+    tag_count = {}
+    for r in conn.execute("SELECT tags FROM posts WHERE createdAt>=?",
+                          (start_ms,)).fetchall():
+        try:
+            for t in (_json.loads(r["tags"]) or []):
+                t = str(t).strip().lower()
+                if t:
+                    tag_count[t] = tag_count.get(t, 0) + 1
+        except Exception:
+            pass
+    top_tags = sorted(tag_count.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
+    out["topTags"] = [{"key": k, "n": v} for k, v in top_tags]
+
+    # ---------------- 作者 Top 12
+    authors = conn.execute(
+        "SELECT uid, name, COUNT(*) n FROM posts WHERE createdAt>=?"
+        " GROUP BY uid ORDER BY n DESC, name LIMIT 12", (start_ms,)).fetchall()
+    out["topAuthors"] = [{"uid": r["uid"], "name": r["name"] or "匿名",
+                          "n": int(r["n"])} for r in authors]
+
+    # ---------------- 分类 Top 12（横向条形）
+    subs = conn.execute(
+        "SELECT COALESCE(category,'general') c, COUNT(*) n,"
+        " SUM(length(body)) chars FROM posts WHERE createdAt>=?"
+        " GROUP BY c ORDER BY n DESC LIMIT 12", (start_ms,)).fetchall()
+    out["topCategories"] = [{"key": r["c"], "n": int(r["n"]),
+                             "chars": int(r["chars"] or 0)} for r in subs]
+
+    # ---------------- 最近活跃的帖子（底部卡墙）
+    recent = conn.execute(
+        "SELECT id, title, name, uid, category, replyCount, createdAt,"
+        " lastReplyAt, kind, solvedAt, COALESCE(length(body),0) chars"
+        " FROM posts ORDER BY lastReplyAt DESC, createdAt DESC LIMIT 12").fetchall()
+    out["recentPosts"] = [{
+        "id": r["id"], "title": r["title"], "name": r["name"] or "匿名",
+        "uid": r["uid"], "category": r["category"],
+        "replyCount": int(r["replyCount"] or 0),
+        "createdAt": int(r["createdAt"] or 0),
+        "lastReplyAt": int(r["lastReplyAt"] or 0),
+        "kind": r["kind"] or "discuss",
+        "solved": int(r["solvedAt"] or 0) > 0,
+        "chars": int(r["chars"] or 0),
+    } for r in recent]
+
+    # ---------------- 排行榜：积分 / 专注 / 复习
+    # 这三张排行榜表都只有 uid，没有 name —— 用户名在 accounts.json 里。
+    # 一次性建一张 uid -> name 的表，免得每行去查一次文件。
+    names = {}
+    try:
+        for _uid, _u in (_acct_users() or {}).items():
+            names[_uid] = _u.get("name") or "匿名"
+    except Exception:
+        pass
+
+    def _rank(sql, args=()):
+        rows = conn.execute(sql, args).fetchall()
+        return [{"uid": r["uid"], "name": names.get(r["uid"], "匿名"),
+                 "n": int(r["n"] or 0)} for r in rows]
+
+    out["topPoints"] = _rank(
+        "SELECT uid, SUM(delta) n FROM points_ledger"
+        " WHERE delta>0 GROUP BY uid ORDER BY n DESC LIMIT 8")
+    out["topFocus"] = _rank(
+        "SELECT uid, SUM(minutes) n FROM focus_sessions"
+        " WHERE done=1 GROUP BY uid ORDER BY n DESC LIMIT 8")
+    out["topReviews"] = _rank(
+        "SELECT uid, COUNT(*) n FROM review_logs"
+        " GROUP BY uid ORDER BY n DESC LIMIT 8")
+
+    return out

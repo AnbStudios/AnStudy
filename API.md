@@ -500,6 +500,34 @@ AI 不可用时自动退回内置的 30 道题。
 | `POST /api/text/review` | 需登录 | `id` `quality` |
 | `POST /api/text/delete` | 需登录 | `id` |
 
+### `GET /api/insights`
+
+整站统计面板的全部数据，一次返回。
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `days` | int | 30 | 时间窗天数，夹在 7–180 |
+
+不需要登录 —— 这是全站公开统计，不是私有数据。
+
+返回字段：
+
+| 字段 | 说明 |
+|------|------|
+| `kpi` | 全站总量：`posts` / `replies` / `users` / `tags` / `focusMinutes` / `reviews` / `points` / `checkins` |
+| `window` | 同一批指标在时间窗内的增量 |
+| `daily` | 每天 `{day, posts, replies, n}`，**已补零**，长度恒等于 `days` |
+| `heat` | 每天 `{day, uv, n}` —— 活跃人数与操作次数 |
+| `categories` | `[{key, n}]` 分类分布 |
+| `studyKinds` | `[{key, n}]`，key 是 `word` / `text` / `flash` / `daily` |
+| `postKinds` | `[{key, n}]`，key 是 `discuss` / `question` / `solved` |
+| `topTags` | 标签 Top 12 |
+| `topAuthors` | 发帖 Top 12，带 `uid` / `name` |
+| `topPoints` / `topFocus` / `topReviews` | 积分 / 专注 / 复习 Top 8 |
+| `recentPosts` | 最近活跃的 12 篇帖子 |
+
+结果在服务端缓存 30 秒（键含 `days`，切范围不会串数据）。
+
 ### `GET /api/learning` — **需登录**
 
 学习仪表盘：趋势、掌握度、弱点、学科拆解。

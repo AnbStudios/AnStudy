@@ -878,7 +878,350 @@
   .learn-empty { font-size: 13px; color: var(--muted, #7b8798); padding: 10px 0; }
   @media (max-width: 620px) { .learn-chart-wrap { height: 130px; } }
 
-  /* ---- 搜索命中信号 ----
+  /* ---- 站点洞察 ----
+   一块面板装六类信息：KPI、每日柱状、活跃热力、三个环形、
+   三组条形排行、帖子卡墙。全部手写，不引图表库。 */
+
+.ins-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.ins-kpi {
+  background: rgba(255, 255, 255, .62);
+  border: 1px solid rgba(160, 180, 220, .22);
+  border-radius: 14px;
+  padding: 14px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ins-kpi b {
+  font-size: 26px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -.5px;
+  color: #1f2d45;
+  font-variant-numeric: tabular-nums;
+}
+.ins-kpi-t {
+  font-size: 12.5px;
+  color: #46536b;
+}
+.ins-kpi-s {
+  font-size: 11.5px;
+  color: #8a97ad;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ins-row {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ins-row-2 { grid-template-columns: 1.55fr 1fr; }
+.ins-row-3 { grid-template-columns: repeat(3, 1fr); }
+
+.ins-card { padding: 14px 16px 16px; }
+.ins-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #24324a;
+}
+.ins-sub {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #8a97ad;
+  margin-left: auto;
+}
+.ins-empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: #9aa6ba;
+}
+
+/* ---- 每日柱状 ----
+   容器给固定高度，柱子用百分比高度 —— 百分比高度必须有参照，
+   否则全是 0 高，图上什么都看不到。 */
+.ins-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 132px;
+  padding-top: 4px;
+}
+.ins-bars.dense { gap: 1px; }
+.ins-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  cursor: default;
+}
+.ins-bar > i {
+  flex: 1 1 0;
+  min-height: 1px;
+  border-radius: 2px 2px 0 0;
+  transition: opacity .12s;
+}
+.ins-bar:hover > i { opacity: .72; }
+.ins-i-post { background: linear-gradient(180deg, #4f8ef7, #2f6fdc); }
+.ins-i-reply { background: linear-gradient(180deg, #34d0e6, #17a2c4); }
+
+.ins-legend2 {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: #6c7a90;
+}
+.ins-legend2 span { display: inline-flex; align-items: center; gap: 5px; }
+.ins-legend2 i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+/* ---- 活跃热力 ----
+   格子用 aspect-ratio 保证是正方形。180 天按 15 列换行。 */
+.ins-heat {
+  display: grid;
+  grid-template-columns: repeat(15, 1fr);
+  gap: 4px;
+}
+.ins-heat > i {
+  aspect-ratio: 1 / 1;
+  border-radius: 3px;
+  cursor: default;
+  transition: transform .1s;
+}
+.ins-heat > i:hover { transform: scale(1.28); }
+.ins-heat .lv0 { background: rgba(140, 160, 195, .12); }
+.ins-heat .lv1 { background: rgba(79, 142, 247, .28); }
+.ins-heat .lv2 { background: rgba(79, 142, 247, .50); }
+.ins-heat .lv3 { background: rgba(79, 142, 247, .72); }
+.ins-heat .lv4 { background: #2f6fdc; }
+
+.ins-heat-foot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: flex-end;
+  margin-top: 10px;
+  font-size: 11px;
+  color: #9aa6ba;
+}
+.ins-heat-foot i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+/* ---- 环形图 ---- */
+.ins-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.ins-donut-svg {
+  width: 118px;
+  height: 118px;
+  flex: 0 0 auto;
+}
+.ins-donut-num {
+  text-anchor: middle;
+  font-size: 17px;
+  font-weight: 700;
+  fill: #24324a;
+}
+.ins-donut-lab {
+  text-anchor: middle;
+  font-size: 9px;
+  fill: #8a97ad;
+}
+.ins-donut-legend {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ins-lgi {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #46536b;
+  min-width: 0;
+}
+.ins-lgi > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+.ins-lgi-n {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ins-lgi-v {
+  font-variant-numeric: tabular-nums;
+  color: #24324a;
+  font-weight: 600;
+}
+.ins-lgi-p {
+  width: 34px;
+  text-align: right;
+  color: #8a97ad;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 条形排行 ---- */
+.ins-rank {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ins-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #46536b;
+  min-width: 0;
+}
+.ins-rank-i {
+  width: 16px;
+  flex: 0 0 auto;
+  text-align: right;
+  color: #9aa6ba;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ins-rank-n {
+  flex: 0 0 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #24324a;
+}
+.ins-rank-bar {
+  flex: 1 1 auto;
+  min-width: 30px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(140, 160, 195, .15);
+  overflow: hidden;
+}
+.ins-rank-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #4f8ef7, #22d3ee);
+}
+.ins-rank-v {
+  flex: 0 0 auto;
+  min-width: 46px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #24324a;
+  font-weight: 600;
+}
+.ins-rank-v em {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 10.5px;
+  color: #9aa6ba;
+}
+
+/* ---- 帖子卡墙 ---- */
+.ins-wall {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.ins-wall-card {
+  background: rgba(255, 255, 255, .55);
+  border: 1px solid rgba(160, 180, 220, .22);
+  border-radius: 12px;
+  padding: 11px 13px;
+  cursor: pointer;
+  transition: transform .12s, box-shadow .12s, border-color .12s;
+  min-width: 0;
+}
+.ins-wall-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(79, 142, 247, .38);
+  box-shadow: 0 6px 18px rgba(60, 110, 200, .12);
+}
+.ins-wall-top {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 5px;
+  min-height: 15px;
+}
+.ins-wall-tag {
+  font-size: 10.5px;
+  padding: 0 6px;
+  border-radius: 999px;
+  line-height: 15px;
+}
+.ins-wall-tag.solved {
+  color: #0f7b52;
+  background: rgba(16, 185, 129, .14);
+}
+.ins-wall-tag.q {
+  color: #a35c00;
+  background: rgba(245, 158, 11, .16);
+}
+.ins-wall-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2d45;
+  line-height: 1.45;
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ins-wall-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: #8a97ad;
+}
+
+/* ---- 窄屏 ---- */
+@media (max-width: 1100px) {
+  .ins-kpis { grid-template-columns: repeat(3, 1fr); }
+  .ins-row-2, .ins-row-3 { grid-template-columns: 1fr; }
+  .ins-wall { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 640px) {
+  .ins-kpis { grid-template-columns: repeat(2, 1fr); }
+  .ins-wall { grid-template-columns: 1fr; }
+  .ins-rank-n { flex-basis: 70px; }
+  .ins-heat { grid-template-columns: repeat(10, 1fr); }
+}
+
+/* ---- 搜索命中信号 ----
    只在搜索时出现，告诉用户「为什么这篇会被搜到」。
    三种强度：标题命中（最重）、正文多次、正文一次 / 代码块内。 */
 .hit-badge {

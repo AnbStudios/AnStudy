@@ -698,6 +698,96 @@
   </section>
 
   <!-- 学习仪表盘 -->
+  <section class="view" id="view-insights">
+    <div class="toolbar" style="margin-bottom:14px">
+      <button class="btn btn-sm" id="btnInsBack">← 返回</button>
+      <b style="margin-left:4px">站点洞察</b>
+      <div style="flex:1"></div>
+      <select class="input input-sm" id="insRange" style="width:auto;padding:6px 10px">
+        <option value="7">近 7 天</option>
+        <option value="30" selected>近 30 天</option>
+        <option value="90">近 90 天</option>
+        <option value="180">近 180 天</option>
+      </select>
+      <button class="btn btn-sm btn-ghost" id="btnInsRefresh">刷新</button>
+    </div>
+
+    <div class="ins-kpis" id="insKpis"></div>
+
+    <div class="ins-row ins-row-2">
+      <div class="glass panel ins-card">
+        <div class="ins-head">
+          <span>每日动态</span>
+          <span class="ins-sub" id="insDailyNote"></span>
+        </div>
+        <div class="ins-bars" id="insBars"></div>
+        <div class="ins-legend2">
+          <span><i class="ins-i-post"></i>发帖</span>
+          <span><i class="ins-i-reply"></i>回复</span>
+        </div>
+      </div>
+
+      <div class="glass panel ins-card">
+        <div class="ins-head">
+          <span>活跃热力</span>
+          <span class="ins-sub">颜色深 = 当天活跃的人多</span>
+        </div>
+        <div class="ins-heat" id="insHeat"></div>
+        <div class="ins-heat-foot">
+          <span>少</span>
+          <i class="lv0"></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i>
+          <span>多</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ins-row ins-row-3">
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>分类分布</span></div>
+        <div class="ins-donut" id="insCat"></div>
+      </div>
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>学习方式</span></div>
+        <div class="ins-donut" id="insStudy"></div>
+      </div>
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>帖子类型</span></div>
+        <div class="ins-donut" id="insKind"></div>
+      </div>
+    </div>
+
+    <div class="ins-row ins-row-2">
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>标签热度</span><span class="ins-sub">时间窗内</span></div>
+        <div class="ins-rank" id="insTags"></div>
+      </div>
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>发帖排行</span><span class="ins-sub">时间窗内</span></div>
+        <div class="ins-rank" id="insAuthors"></div>
+      </div>
+    </div>
+
+    <div class="ins-row ins-row-3">
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>积分榜</span></div>
+        <div class="ins-rank" id="insPoints"></div>
+      </div>
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>专注榜</span><span class="ins-sub">分钟</span></div>
+        <div class="ins-rank" id="insFocus"></div>
+      </div>
+      <div class="glass panel ins-card">
+        <div class="ins-head"><span>复习榜</span><span class="ins-sub">次数</span></div>
+        <div class="ins-rank" id="insReviews"></div>
+      </div>
+    </div>
+
+    <div class="glass panel ins-card">
+      <div class="ins-head"><span>最近活跃的帖子</span><span class="ins-sub" id="insRecentNote"></span></div>
+      <div class="ins-wall" id="insWall"></div>
+    </div>
+  </section>
+
   <section class="view" id="view-learning">
     <div class="toolbar" style="margin-bottom:14px">
       <button class="btn btn-sm" id="btnLearningBack">← 返回</button>
@@ -933,6 +1023,7 @@ vague | adj. 模糊的"></textarea>
       <button class="btn btn-sm btn-ghost" id="btnOpenMemory">记忆</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenShop">积分商店</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenLearning">仪表盘</button>
+      <button class="btn btn-sm btn-ghost" id="btnOpenInsights">洞察</button>
       <button class="btn btn-sm btn-ghost" id="btnOpenSettings">设置</button>
     </div>
 
@@ -1788,7 +1879,7 @@ vague | adj. 模糊的"></textarea>
   function show(v) {
     ['auth', 'forgot', 'list', 'post', 'compose', 'keygate', 'admin', 'tutor',
      'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks',
-     'shop', 'memory', 'graph', 'code', 'learning'].forEach(k => {
+     'shop', 'memory', 'graph', 'code', 'learning', 'insights'].forEach(k => {
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
@@ -3033,6 +3124,272 @@ vague | adj. 模糊的"></textarea>
       };
     });
   }
+
+  // ---------------------------------------------------------------- 站点洞察
+  //
+  // 一次请求拿回整张面板的数据（后端已经聚合好了），前端只负责画。
+  // 所有图表都是手写的：这个项目没有构建步骤，引一个图表库
+  // 就为了画几十根柱子不划算。
+
+  // 分类名不在这里硬编码。
+  //
+  // 上一版我写了一张静态表，结果 psych / eng 这些真实 id 对不上，
+  // 图上直接显示成英文 key。CAT_NAMES 是 loadStats 从 /api/stats
+  // 填进来的，永远跟后端一致 —— 复用它，别再造一份。
+  function insCatName(id) {
+    try { return catName(id); } catch (e) { return id || '综合'; }
+  }
+
+  const INS_STUDY_NAMES = {
+    word: '背单词', text: '背课文', flash: '错题本', daily: '每日一题',
+  };
+
+  const INS_KIND_NAMES = {
+    discuss: '讨论', question: '待解决提问', solved: '已解决',
+  };
+
+  // 环形图配色：按顺序取，超过就回环
+  const INS_COLORS = ['#3b82f6', '#22d3ee', '#a78bfa', '#f59e0b',
+                      '#10b981', '#f472b6', '#64748b'];
+
+  let insData = null;
+
+  async function openInsights() {
+    show('insights');
+    await loadInsights();
+  }
+
+  async function loadInsights() {
+    const range = $('insRange');
+    const days = range ? range.value : '30';
+    const r = await api('/api/insights?days=' + encodeURIComponent(days));
+    if (!r.ok) {
+      toast(r.error || '读不到洞察数据', true);
+      return;
+    }
+    insData = r;
+    renderInsights(r);
+  }
+
+  function renderInsights(d) {
+    renderInsKpis(d);
+    renderInsDaily(d);
+    renderInsHeat(d);
+    renderInsDonut('insCat', d.categories || [], insCatName);
+    renderInsDonut('insStudy', d.studyKinds || [], INS_STUDY_NAMES);
+    renderInsDonut('insKind', d.postKinds || [], INS_KIND_NAMES);
+    renderInsRank('insTags', d.topTags || [], 'key');
+    renderInsRank('insAuthors', d.topAuthors || [], 'name');
+    renderInsRank('insPoints', d.topPoints || [], 'name', '分');
+    renderInsRank('insFocus', d.topFocus || [], 'name', '分钟');
+    renderInsRank('insReviews', d.topReviews || [], 'name', '次');
+    renderInsWall(d);
+  }
+
+  // ---------------- 六个 KPI
+  function renderInsKpis(d) {
+    const box = $('insKpis');
+    if (!box) return;
+    const k = d.kpi || {};
+    const w = d.window || {};
+    const items = [
+      { v: k.posts || 0, t: '帖子总数', s: '时间窗内新增 ' + (w.posts || 0) },
+      { v: k.replies || 0, t: '回复总数', s: '时间窗内新增 ' + (w.replies || 0) },
+      { v: k.users || 0, t: '注册用户', s: '标签 ' + (k.tags || 0) + ' 个' },
+      { v: k.reviews || 0, t: '复习次数', s: '时间窗内 ' + (w.reviews || 0) },
+      { v: k.focusMinutes || 0, t: '专注分钟', s: '完成番茄 ' + (k.checkins || 0) + ' 次签到' },
+      { v: k.points || 0, t: '积分流水', s: '时间窗内 ' + (w.points || 0) },
+    ];
+    box.innerHTML = items.map(x =>
+      '<div class="ins-kpi"><b>' + fmtNum(x.v) + '</b>' +
+      '<span class="ins-kpi-t">' + esc(x.t) + '</span>' +
+      '<span class="ins-kpi-s">' + esc(x.s) + '</span></div>').join('');
+  }
+
+  // 大数字加千分位；超过一万改用「万」省空间
+  function fmtNum(n) {
+    n = Number(n) || 0;
+    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + '万';
+    return n.toLocaleString('zh-CN');
+  }
+
+  // ---------------- 每日柱状
+  function renderInsDaily(d) {
+    const box = $('insBars');
+    const note = $('insDailyNote');
+    if (!box) return;
+    const daily = d.daily || [];
+    if (!daily.length) {
+      box.innerHTML = '<div class="ins-empty">这段时间没有数据</div>';
+      return;
+    }
+    let max = 1;
+    daily.forEach(x => {
+      max = Math.max(max, x.posts || 0, x.replies || 0);
+    });
+    // 柱子数量太多时（180 天）不留间隙，否则宽度为负
+    const dense = daily.length > 60;
+    box.className = 'ins-bars' + (dense ? ' dense' : '');
+    box.innerHTML = daily.map(x => {
+      const hp = Math.round((x.posts || 0) / max * 100);
+      const hr = Math.round((x.replies || 0) / max * 100);
+      return '<div class="ins-bar" title="' + esc(x.day) +
+        ' · 发帖 ' + (x.posts || 0) + ' · 回复 ' + (x.replies || 0) + '">' +
+        '<i class="ins-i-post" style="height:' + hp + '%"></i>' +
+        '<i class="ins-i-reply" style="height:' + hr + '%"></i></div>';
+    }).join('');
+    const total = daily.reduce((a, x) => a + (x.n || 0), 0);
+    const activeDays = daily.filter(x => (x.n || 0) > 0).length;
+    if (note) {
+      note.textContent = '共 ' + total + ' 条动态 · ' + activeDays + ' 天有活动';
+    }
+  }
+
+  // ---------------- 活跃热力图
+  function renderInsHeat(d) {
+    const box = $('insHeat');
+    if (!box) return;
+    const heat = d.heat || [];
+    if (!heat.length) {
+      box.innerHTML = '<div class="ins-empty">没有数据</div>';
+      return;
+    }
+    let max = 1;
+    heat.forEach(x => { max = Math.max(max, x.uv || 0); });
+    // 按人数分四档：0 / 1 / 2-3 / 4+
+    function lv(x) {
+      const uv = x.uv || 0;
+      if (!uv) return 0;
+      if (uv === 1) return 1;
+      if (uv <= 3) return 2;
+      if (uv <= max) return Math.min(4, 3 + (uv > 3 ? 1 : 0));
+      return 4;
+    }
+    box.innerHTML = heat.map(x =>
+      '<i class="lv' + lv(x) + '" title="' + esc(x.day) +
+      ' · ' + (x.uv || 0) + ' 人 · ' + (x.n || 0) + ' 次操作"></i>').join('');
+  }
+
+  // ---------------- 环形图
+  //
+  // 用 SVG 画：半径 r 的周长 C = 2πr，每段的 dash 长度 = C × 占比，
+  // 再靠 stroke-dashoffset 把起点往后推。
+  function renderInsDonut(id, items, nameMap) {
+    const box = $(id);
+    if (!box) return;
+    const list = (items || []).filter(x => (x.n || 0) > 0);
+    if (!list.length) {
+      box.innerHTML = '<div class="ins-empty">没有数据</div>';
+      return;
+    }
+    const total = list.reduce((a, x) => a + (x.n || 0), 0);
+    const R = 42, C = 2 * Math.PI * R;
+    let offset = 0;
+    const segs = list.map((x, i) => {
+      const frac = (x.n || 0) / total;
+      const len = C * frac;
+      const seg = '<circle cx="60" cy="60" r="' + R + '" fill="none" ' +
+        'stroke="' + INS_COLORS[i % INS_COLORS.length] + '" stroke-width="14" ' +
+        'stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" ' +
+        'stroke-dashoffset="' + (-offset).toFixed(2) + '" ' +
+        'transform="rotate(-90 60 60)"></circle>';
+      offset += len;
+      return seg;
+    }).join('');
+
+    const legend = list.slice(0, 6).map((x, i) => {
+      const pct = total ? Math.round((x.n || 0) / total * 100) : 0;
+      const label = (typeof nameMap === 'function')
+        ? nameMap(x.key)
+        : (nameMap[x.key] || x.key);
+      return '<div class="ins-lgi"><i style="background:' +
+        INS_COLORS[i % INS_COLORS.length] + '"></i>' +
+        '<span class="ins-lgi-n">' + esc(label) + '</span>' +
+        '<span class="ins-lgi-v">' + x.n + '</span>' +
+        '<span class="ins-lgi-p">' + pct + '%</span></div>';
+    }).join('');
+
+    box.innerHTML =
+      '<div class="ins-donut-wrap">' +
+        '<svg viewBox="0 0 120 120" class="ins-donut-svg">' +
+          '<circle cx="60" cy="60" r="' + R + '" fill="none" ' +
+            'stroke="rgba(120,140,180,.12)" stroke-width="14"></circle>' +
+          segs +
+          '<text x="60" y="58" class="ins-donut-num">' + fmtNum(total) + '</text>' +
+          '<text x="60" y="74" class="ins-donut-lab">合计</text>' +
+        '</svg>' +
+        '<div class="ins-donut-legend">' + legend + '</div>' +
+      '</div>';
+  }
+
+  // ---------------- 横向条形排行
+  function renderInsRank(id, items, labelKey, unit) {
+    const box = $(id);
+    if (!box) return;
+    const list = (items || []).slice(0, 10);
+    if (!list.length) {
+      box.innerHTML = '<div class="ins-empty">没有数据</div>';
+      return;
+    }
+    let max = 1;
+    list.forEach(x => { max = Math.max(max, x.n || 0); });
+    box.innerHTML = list.map((x, i) => {
+      const w = Math.max(2, Math.round((x.n || 0) / max * 100));
+      const label = x[labelKey] || x.key || x.name || '—';
+      return '<div class="ins-rank-row">' +
+        '<span class="ins-rank-i">' + (i + 1) + '</span>' +
+        '<span class="ins-rank-n" title="' + esc(label) + '">' + esc(label) + '</span>' +
+        '<span class="ins-rank-bar"><i style="width:' + w + '%"></i></span>' +
+        '<span class="ins-rank-v">' + fmtNum(x.n) +
+          (unit ? ' <em>' + unit + '</em>' : '') + '</span>' +
+      '</div>';
+    }).join('');
+  }
+
+  // ---------------- 底部帖子卡墙
+  function renderInsWall(d) {
+    const box = $('insWall');
+    const note = $('insRecentNote');
+    if (!box) return;
+    const list = d.recentPosts || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="ins-empty">还没有帖子</div>';
+      return;
+    }
+    if (note) note.textContent = '取最近 ' + list.length + ' 篇';
+    box.innerHTML = list.map(p =>
+      '<div class="ins-wall-card" data-pid="' + esc(p.id) + '">' +
+        '<div class="ins-wall-top">' +
+          (p.solved ? '<span class="ins-wall-tag solved">已解决</span>' : '') +
+          (p.kind === 'question' && !p.solved
+            ? '<span class="ins-wall-tag q">提问</span>' : '') +
+        '</div>' +
+        '<div class="ins-wall-title">' + esc(p.title) + '</div>' +
+        '<div class="ins-wall-meta">' +
+          '<span>' + esc(p.name) + '</span>' +
+          '<span>' + (p.replyCount || 0) + ' 留言</span>' +
+          '<span>' + fmtNum(p.chars) + ' 字</span>' +
+          '<span>' + timeAgo(p.lastReplyAt || p.createdAt) + '</span>' +
+        '</div>' +
+      '</div>').join('');
+    box.querySelectorAll('.ins-wall-card').forEach(el => {
+      el.onclick = () => openPost(el.dataset.pid);
+    });
+  }
+
+  // 视图函数导到 window 上。
+  //
+  // 为什么需要：整个前端是一个 IIFE，函数都在闭包里。
+  // 这带来两个后果 —— 无头浏览器没法直接调用它们验证渲染，
+  // 别人也没法用链接直接打开某一页。
+  // 导出一个 window 名字成本为零，换来可测试性和可深链。
+  try {
+    window.AnStudy = window.AnStudy || {};
+    window.AnStudy.openInsights = openInsights;
+    window.AnStudy.loadInsights = loadInsights;
+    window.AnStudy.openLearning = openLearning;
+    window.AnStudy.show = show;
+  } catch (e) {}
 
   // ---------------------------------------------------------------- 签到
   async function openCheckin() {
@@ -6758,6 +7115,10 @@ vague | adj. 模糊的"></textarea>
 on('btnOpenGraph', () => openGraph());
 on('btnOpenLearning', () => openLearning());
 on('btnLearningBack', () => show('list'));
+on('btnOpenInsights', () => openInsights());
+on('btnInsBack', () => show('list'));
+on('btnInsRefresh', () => loadInsights());
+on('insRange', () => loadInsights());
 on('btnLearningRefresh', () => loadLearning());
 on('learnRange', () => loadLearning());
 on('btnOpenCode', () => openCode());

@@ -616,6 +616,13 @@ def _parse_json_loose(text):
         return None
 
 
+# 洞察接口的短期缓存。
+# 键是 (接口名, days)，值是 (写入时的秒级时间戳, 数据)。
+# 只缓存这一处：面板要跑十来条聚合查询，开着不停刷新会把 SQLite 打满。
+_INSIGHT_CACHE = {}
+_INSIGHT_TTL = 30
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     server_version = "AnStudy/2.0"
 
@@ -1077,6 +1084,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             cards = db_mod.text_list(u["id"], due_only=due,
                                     subject=(qp.get("subject") or None))
             return self._ok(cards=cards, stats=db_mod.text_stats(u["id"]))
+
+        if path == "/api/insights":
+            # 站点洞察：整张面板的数据一次返回。
+            #
+            # 为什么不拆成多个接口：六块面板各自都要扫表，拆开就是
+            # 七次往返 + 七次全表扫描。这里共用一个连接算完。
+            #
+            # 30 秒缓存：切时间范围时键不同，不会串数据。
+            try:
+                days = int(q.get("days", 30) or 30)
+            except (TypeError, ValueError):
+                days = 30
+            days = max(7, min(180, days))
+            now_s = int(time.time())
+            ck = ("insights", days)
+            hit = _INSIGHT_CACHE.get(ck)
+            if hit and now_s - hit[0] < _INSIGHT_TTL:
+                return self._ok(**hit[1])
+            data = db_mod.site_insights(days)
+            _INSIGHT_CACHE[ck] = (now_s, data)
+            # 顺手清掉别的天数的旧条目，缓存不会无限长
+            for k in list(_INSIGHT_CACHE):
+                if k[0] == "insights" and k != ck:
+                    _INSIGHT_CACHE.pop(k, None)
+            return self._ok(**data)
 
         if path == "/api/learning":
             # 学习仪表盘：趋势 + 掌握度 + 弱点 + 学科拆解
