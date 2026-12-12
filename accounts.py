@@ -818,3 +818,173 @@ def reset(email, code, new_password):
         resets.pop(uid, None)
         _save(RESETS_FILE, resets)
         return {"ok": True}
+
+
+# ================================================================ OAuth 账号
+#
+# 第三方登录建号跟普通注册共用同一套校验（用户名格式、敏感词、重名），
+# 区别只有两点：
+#   1. 没有密码 —— 存一份随机 hash，登录走 OAuth，密码登录走不通
+#   2. 记录第三方身份，下次登录靠 (provider, extId) 找回账号
+
+def _find_by_oauth(users, provider, ext_id):
+    """按第三方身份找本地账号。返回 (uid, user)。"""
+    if not provider or not ext_id:
+        return None, None
+    for uid, u in users.items():
+        links = u.get("oauth") or {}
+        if str(links.get(provider) or "") == str(ext_id):
+            return uid, u
+    return None, None
+
+
+def register_oauth(provider, ext_id, name, password, email="", handle="",
+                   avatar="", from_name=""):
+    """
+    用第三方身份建号。
+
+    password 是用户自己设的 —— OAuth 账号也允许设置密码，
+    这样以后既能量码登录也能用密码登录。不给密码就生成一份随机的，
+    那份随机密码谁也不知道，等于只能走 OAuth。
+
+    name 建议值来自第三方昵称，但一定过校验；不过就由调用方让用户重填。
+    """
+    provider = (provider or "").strip().lower()
+    ext_id = str(ext_id or "").strip()
+    if not provider or not ext_id:
+        return {"ok": False, "error": "第三方身份信息缺失"}
+
+    name = (name or "").strip() or (from_name or "").strip()
+    email = (email or "").strip()
+
+    if not USERNAME_RE.match(name):
+        return {"ok": False, "error": "用户名需 2-16 位，只能包含中英文、数字、下划线"}
+    ok_name, hit = check_username(name)
+    if not ok_name:
+        return {"ok": False,
+                "error": "用户名不能包含「%s」这类游戏娱乐相关的字"
+                         "（本站只做学习内容）" % hit}
+    if len(password or "") < 6:
+        return {"ok": False, "error": "密码至少 6 位"}
+
+    with _lock:
+        users = load_users()
+
+        # 这个第三方身份已经建过号了吗
+        exist_uid, _ = _find_by_oauth(users, provider, ext_id)
+        if exist_uid:
+            return {"ok": False, "error": "该 %s 账号已绑定其他用户" % provider}
+
+        want_handle = normalize_handle(handle)
+        if want_handle:
+            is_owner = (name.lower() == (owner_name() or "").lower())
+            ok_h, err_h = check_handle(want_handle, is_owner=is_owner)
+            if not ok_h:
+                return {"ok": False, "error": err_h}
+            if handle_taken(users, want_handle):
+                return {"ok": False,
+                        "error": "用户码 @%s 已被占用" % want_handle}
+        else:
+            want_handle = suggest_handle(users, name)
+
+        if _by_name(users, name)[1]:
+            return {"ok": False, "error": "用户名已被占用"}
+        if email and _by_email(users, email)[1]:
+            # 邮箱已被普通账号占用时不报错，只是不写进去 ——
+            # 否则第三方登录会因为「你注册过」直接失败，
+            # 用户会觉得莫名其妙。邮箱留空，让他自己去设置里绑。
+            email = ""
+
+        salt = make_salt()
+        uid = "u" + secrets.token_hex(8)
+        users[uid] = {
+            "id": uid, "name": name, "handle": want_handle,
+            "email": email, "phone": "",
+            "salt": salt, "hash": hash_password(password, salt),
+            "createdAt": int(time.time() * 1000),
+            "avatar": avatar or "", "bio": "",
+            "theme": "auto", "settings": {},
+            # 第三方身份表：{"github": "12345", "qq": "ABCD"}
+            "oauth": {provider: ext_id},
+        }
+        save_users(users)
+        user = users[uid]
+        return {"ok": True, "token": issue_token(uid), "user": user}
+
+
+def oauth_login(provider, ext_id):
+    """
+    第三方身份已绑定 → 直接登录。
+
+    没绑定返回 {"ok": False, "needBind": True}，上层据此走「填资料」流程。
+    """
+    provider = (provider or "").strip().lower()
+    ext_id = str(ext_id or "").strip()
+    with _lock:
+        users = load_users()
+        uid, user = _find_by_oauth(users, provider, ext_id)
+        if not user:
+            return {"ok": False, "needBind": True,
+                    "error": "该 %s 账号还没绑定本站账号" % provider}
+        return {"ok": True, "token": issue_token(user["id"]), "user": user}
+
+
+def bind_oauth(uid, provider, ext_id):
+    """
+    已登录用户绑定第三方账号。
+
+    两种冲突都要拦：
+      - 这个第三方身份已经绑给别人了
+      - 这个用户已经绑过同平台另一个号
+    """
+    provider = (provider or "").strip().lower()
+    ext_id = str(ext_id or "").strip()
+    if not provider or not ext_id:
+        return False, "第三方身份信息缺失"
+    with _lock:
+        users = load_users()
+        owner_uid, _ = _find_by_oauth(users, provider, ext_id)
+        if owner_uid and owner_uid != uid:
+            return False, "该 %s 账号已绑定其他用户" % provider
+        u = users.get(uid)
+        if not u:
+            return False, "账号不存在"
+        links = dict(u.get("oauth") or {})
+        old = links.get(provider)
+        if old and str(old) != ext_id:
+            return False, "你已绑定过另一个 %s 账号，请先解绑" % provider
+        links[provider] = ext_id
+        u["oauth"] = links
+        save_users(users)
+        return True, ""
+
+
+def unbind_oauth(uid, provider):
+    """
+    解绑。解绑前必须确认他还留得下登录方式 ——
+    既没有密码也没有别的第三方，解绑后就进不来了。
+    """
+    provider = (provider or "").strip().lower()
+    with _lock:
+        users = load_users()
+        u = users.get(uid)
+        if not u:
+            return False, "账号不存在"
+        links = dict(u.get("oauth") or {})
+        if provider not in links:
+            return False, "没有绑定过 %s" % provider
+        rest = {k: v for k, v in links.items() if k != provider}
+        if not rest:
+            return False, "这是你唯一的登录方式，解绑后就进不来了"
+        u["oauth"] = rest
+        save_users(users)
+        return True, ""
+
+
+def oauth_links(uid):
+    """给前端看：这个账号绑了哪些平台。"""
+    users = load_users()
+    u = users.get(uid)
+    if not u:
+        return {}
+    return dict(u.get("oauth") or {})

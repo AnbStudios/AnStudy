@@ -94,7 +94,8 @@ import colorlog as cl             # noqa: E402
 def cfg_key_override(body):
     """测试用的临时 key，正式环境永远返回 None（用配置文件里的）"""
     return None
-import db as db_mod               # noqa: E402
+import db as db_mod
+import oauth as oauth_mod               # noqa: E402
 
 WEB_DIR = HERE
 # 固定端口：frp 的本地端口指向这里，不要改
@@ -818,6 +819,60 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False, ("本地 AI 不可用：Ollama 没启动，或者模型没装。可以先切到「GLM 云端」继续用。")
         return False, "还没有配置智谱 API Key，请站长在后台「AI 设置」里填写"
 
+    def _site_base(self):
+        """
+        站点对外地址，用来拼 OAuth 的 redirect_uri。
+
+        优先级：
+          1. oauth.json 里显式配置的 baseUrl —— 用反向代理时只能靠这个
+          2. 请求头里的 Host + 协议 —— 本地开发和直连场景够用
+
+        为什么不直接用 request 的 Host：放在 nginx / frp 后面时，
+        Host 可能是内网地址，拼出来的 redirect_uri 平台那边校验不过。
+        """
+        conf = oauth_mod.load()
+        b = (conf.get("baseUrl") or "").rstrip("/")
+        if b:
+            return b
+        host = self.headers.get("Host") or "127.0.0.1"
+        proto = self.headers.get("X-Forwarded-Proto") or "http"
+        return proto + "://" + host
+
+    def _suggest_from_profile(self, prof):
+        """
+        拿第三方昵称猜一个合法用户名。
+
+        第三方昵称经常是「🐟小鱼干」「A B C」这种，
+        直接拿去注册会被 USERNAME_RE 挡掉。这里做三件事：
+          1. 去掉非法字符
+          2. 太长就截断
+          3. 还被占用就加数字后缀
+
+        猜出来的名字只是**建议值**，用户可以在表单里改。
+        """
+        import re as _re
+        raw = (prof.get("login") or prof.get("name") or "").strip()
+        # 只留中英文数字下划线
+        clean = _re.sub(r"[^0-9A-Za-z_\u4e00-\u9fa5]", "", raw)
+        if len(clean) < 2:
+            clean = (prof.get("provider") or "user")
+        clean = clean[:14]
+        if len(clean) < 2:
+            clean = "user"
+
+        try:
+            users = acct.load_users()
+        except Exception:
+            return clean
+        if not acct._by_name(users, clean)[1]:
+            return clean
+        # 重名就加后缀
+        for i in range(2, 100):
+            cand = (clean[:12] + str(i))
+            if not acct._by_name(users, cand)[1]:
+                return cand
+        return clean[:8] + "x" + str(int(time.time()))[-4:]
+
     def _need_user(self):
         u = self._user()
         if not u:
@@ -1121,6 +1176,95 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 days = 30
             days = max(7, min(180, days))
             return self._ok(**db_mod.learning_dashboard(u["id"], days))
+
+        # ---------------------------------------------------------- OAuth
+        if path == "/api/oauth/providers":
+            # 前端靠这个决定显示哪几个第三方按钮。
+            # 没配的平台不显示 —— 点了只会报错，不如不露出来。
+            on = oauth_mod.enabled_providers()
+            return self._ok(
+                providers=[{"id": p, "name": oauth_mod.PROVIDERS[p]["name"]}
+                           for p in on],
+                all=[{"id": k, "name": v["name"]}
+                     for k, v in oauth_mod.PROVIDERS.items()])
+
+        if path.startswith("/api/oauth/") and path.count("/") == 4:
+            seg = path.split("/")
+            provider, action = seg[3], seg[4]
+
+            # ---- 发起授权
+            if action == "start":
+                base = self._site_base()
+                url, err = oauth_mod.authorize_url(provider, base)
+                if not url:
+                    return self._err(err or "该平台未配置")
+                # 302 到平台。不能返回 JSON —— 浏览器要跟着跳。
+                self.send_response(302)
+                self.send_header("Location", url)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return None
+
+            # ---- 平台回调
+            if action == "callback":
+                state = q.get("state", "")
+                code = q.get("code", "")
+                err = q.get("error_description") or q.get("error") or ""
+
+                def fail(msg):
+                    self.send_response(302)
+                    self.send_header("Location",
+                                     "/?oauth_error=" +
+                                     urllib.parse.quote(str(msg)[:120]))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return None
+
+                if err:
+                    return fail(err)
+                if not code:
+                    return fail("平台没有返回授权码")
+                st = oauth_mod.parse_state(state)
+                if not st:
+                    return fail("state 校验失败（可能过期或伪造）")
+                if st.get("p") != provider:
+                    return fail("state 与平台不匹配")
+
+                ok, prof, ex = oauth_mod.exchange(
+                    provider, code, self._site_base())
+                if not ok:
+                    return fail(ex)
+
+                # 已绑定 → 直接登录
+                res = acct.oauth_login(provider, prof["extId"])
+                if res.get("ok"):
+                    tok = res["token"]
+                    # token 交给前端存 localStorage。用 302 带上，
+                    # 前端读到就存下来再清掉地址栏。
+                    self.send_response(302)
+                    self.send_header(
+                        "Location",
+                        "/?oauth_token=" + urllib.parse.quote(tok) +
+                        "&oauth_provider=" + urllib.parse.quote(provider))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return None
+
+                # 未绑定 → 挂起，让用户填用户名密码
+                ptok = oauth_mod.make_pending(provider, prof)
+                sug = self._suggest_from_profile(prof)
+                self.send_response(302)
+                self.send_header(
+                    "Location",
+                    "/?oauth_bind=" + urllib.parse.quote(ptok) +
+                    "&oauth_provider=" + urllib.parse.quote(provider) +
+                    "&oauth_name=" + urllib.parse.quote(sug))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return None
+
+            return self._err("未知的 OAuth 动作", 404)
+
 
         if path == "/api/memory/overview":
             # 三种卡片的合并概览（单词 / 课文 / 错题）
@@ -1695,6 +1839,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 res["points"] = 10
             res["streak"] = db_mod.daily_streak(u["id"])
             return self._ok(**res)
+
+        if path == "/api/oauth/bind":
+            # 用挂起的第三方身份建号
+            ptok = body.get("bindToken", "")
+            item = oauth_mod.peek_pending(ptok)
+            if not item:
+                return self._err("绑定会话已过期，请重新授权")
+            prof = item["profile"]
+            res = acct.register_oauth(
+                item["provider"], prof["extId"],
+                body.get("name", "") or self._suggest_from_profile(prof),
+                body.get("password", ""),
+                email=body.get("email", "") or prof.get("email", ""),
+                handle=body.get("handle", ""),
+                avatar=prof.get("avatar", ""),
+                from_name=prof.get("name", ""))
+            if not res.get("ok"):
+                return self._err(res.get("error") or "注册失败")
+            # 建号成功才取走，失败还能重试
+            oauth_mod.take_pending(ptok)
+            return self._ok(token=res["token"],
+                            user=public_user(res["user"]))
+
+        if path == "/api/oauth/unbind":
+            u = self._need_user()
+            if not u:
+                return None
+            ok, err = acct.unbind_oauth(u["id"], body.get("provider", ""))
+            if not ok:
+                return self._err(err)
+            return self._ok(links=acct.oauth_links(u["id"]))
 
         if path == "/api/auth/register":
             res = acct.register(body.get("name", ""), body.get("password", ""),

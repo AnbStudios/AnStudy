@@ -42,6 +42,46 @@
   </header>
 
   <!-- 登录 / 注册 -->
+  <section class="view" id="view-oauthbind">
+    <div class="auth-wrap glass">
+      <h1>还差一步</h1>
+      <div class="sub" id="bindSub">填一下用户名和密码，就完成注册了</div>
+
+      <div class="bind-who" id="bindWho"></div>
+
+      <div class="field">
+        <label>用户名</label>
+        <input id="bindName" type="text" autocomplete="username"
+               placeholder="2-16 位，中英文数字下划线" maxlength="16">
+        <div class="hint" id="bindNameHint"></div>
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input id="bindPass" type="password" autocomplete="new-password"
+               placeholder="至少 6 位" maxlength="64">
+      </div>
+      <div class="field">
+        <label>确认密码</label>
+        <input id="bindPass2" type="password" autocomplete="new-password"
+               placeholder="再次输入密码" maxlength="64">
+      </div>
+      <div class="field">
+        <label>用户码（可选）</label>
+        <div class="handleRow">
+          <span class="at">@</span>
+          <input id="bindHandle" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="留空自动生成" maxlength="20">
+        </div>
+      </div>
+
+      <div class="msg" id="bindMsg"></div>
+      <button class="btn btn-primary" id="btnDoBind" style="width:100%">完成注册</button>
+      <div class="links">
+        <a id="linkBindCancel">取消，回去用密码登录</a>
+      </div>
+    </div>
+  </section>
+
   <section class="view" id="view-auth">
     <div class="auth-wrap glass">
       <div class="seg-auth">
@@ -88,6 +128,14 @@
       <div class="links">
         <a id="linkForgot">忘记密码？</a>
         <a id="linkSwitch">没有账号？注册</a>
+      </div>
+
+      <!-- 第三方登录。
+           没配 key 的平台这里不显示 —— 点了只会报错，不如不露出来。
+           具体哪几个由 /api/oauth/providers 决定。 -->
+      <div class="oauth-box" id="oauthBox" hidden>
+        <div class="oauth-sep"><span>或用以下方式登录</span></div>
+        <div class="oauth-row" id="oauthRow"></div>
       </div>
     </div>
   </section>
@@ -767,6 +815,7 @@
       </div>
     </div>
 
+    <div class="ins-final">
     <div class="ins-row ins-row-3">
       <div class="glass panel ins-card">
         <div class="ins-head"><span>积分榜</span></div>
@@ -785,6 +834,7 @@
     <div class="glass panel ins-card">
       <div class="ins-head"><span>最近活跃的帖子</span><span class="ins-sub" id="insRecentNote"></span></div>
       <div class="ins-wall" id="insWall"></div>
+    </div>
     </div>
   </section>
 
@@ -1879,10 +1929,18 @@ vague | adj. 模糊的"></textarea>
   function show(v) {
     ['auth', 'forgot', 'list', 'post', 'compose', 'keygate', 'admin', 'tutor',
      'profile', 'settings', 'ai365', 'inbox', 'checkin', 'tasks',
-     'shop', 'memory', 'graph', 'code', 'learning', 'insights'].forEach(k => {
+     'shop', 'memory', 'graph', 'code', 'learning', 'insights',
+     'oauthbind'].forEach(k => {
       $('view-' + k).classList.toggle('active', k === v);
     });
     state.view = v;
+    // 洞察页要满宽。#app 上有 max-width（不同断点 1000~1480），
+    // 仪表盘挤在中间那一窄条里，左右全是留白，很难看。
+    // 加个类把限制解掉，离开时再摘掉 —— 不影响别的页面。
+    try {
+      const app = document.getElementById('app');
+      if (app) app.classList.toggle('app-wide', v === 'insights');
+    } catch (e) {}
     if (v === 'list' || v === 'post' || v === 'tutor' || v === 'profile' || v === 'settings') {
       scrollTo({ top: 0, behavior: 'instant' });
     }
@@ -3123,6 +3181,158 @@ vague | adj. 模糊的"></textarea>
         loadInbox(); refreshBell();
       };
     });
+  }
+
+  // ---------------------------------------------------------------- 第三方登录
+  //
+  // 流程：
+  //   点按钮 → location.href = /api/oauth/<p>/start
+  //   平台同意 → 回调 /api/oauth/<p>/callback
+  //   已绑定 → 302 回 /?oauth_token=xxx
+  //   未绑定 → 302 回 /?oauth_bind=yyy
+  //
+  // 服务端 302 带不了 Authorization 头，所以 token 只能放 URL。
+  // 前端读完立刻 replaceState 抹掉，避免留在历史和 referrer 里。
+
+  const OAUTH_ICON = {
+    github: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>',
+    wechat: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8.7 3C4.9 3 1.8 5.6 1.8 8.8c0 1.8 1 3.4 2.6 4.5l-.7 2.1 2.4-1.2c.8.2 1.7.4 2.6.4h.6a5 5 0 01-.2-1.4c0-3 2.9-5.5 6.5-5.5h.6C15.6 4.9 12.5 3 8.7 3zm-2.3 3.2a.9.9 0 110 1.8.9.9 0 010-1.8zm4.6 0a.9.9 0 110 1.8.9.9 0 010-1.8z"/><path d="M22.2 13.2c0-2.6-2.5-4.7-5.6-4.7s-5.6 2.1-5.6 4.7 2.5 4.7 5.6 4.7c.7 0 1.3-.1 1.9-.3l2 1-.5-1.7c1.3-.9 2.2-2.2 2.2-3.7zm-7.4-1.3a.75.75 0 110 1.5.75.75 0 010-1.5zm3.7 0a.75.75 0 110 1.5.75.75 0 010-1.5z"/></svg>',
+    qq: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2c3.1 0 5.2 2.3 5.2 5.5 0 .6-.1 1.2-.1 1.2.6.9 1.4 2.3 1.7 3.6.2.9.1 1.4-.3 1.5-.3.1-.7-.1-1-.5.2.7.5 1.6.5 2.3 0 .8-.4 1.4-.4 1.4.9.3 1.5.9 1.5 1.5 0 .9-1.3 1.6-2.9 1.6-.8 0-1.5-.2-2-.5-.4.1-.9.1-1.3.1s-.9 0-1.3-.1c-.5.3-1.2.5-2 .5-1.6 0-2.9-.7-2.9-1.6 0-.6.6-1.2 1.5-1.5 0 0-.4-.6-.4-1.4 0-.7.3-1.6.5-2.3-.3.4-.7.6-1 .5-.4-.1-.5-.6-.3-1.5.3-1.3 1.1-2.7 1.7-3.6 0 0-.1-.6-.1-1.2C6.8 4.3 8.9 2 12 2z"/></svg>',
+  };
+
+  const OAUTH_NAME = { github: 'GitHub', wechat: '微信', qq: 'QQ' };
+  const OAUTH_CLASS = { github: 'oa-github', wechat: 'oa-wechat', qq: 'oa-qq' };
+
+  let oauthCfg = null;
+
+  async function loadOAuthProviders() {
+    const box = $('oauthBox');
+    const row = $('oauthRow');
+    if (!box || !row) return;
+    const r = await api('/api/oauth/providers');
+    if (!r.ok) return;
+    oauthCfg = r;
+    const list = r.providers || [];
+    if (!list.length) {
+      // 一个都没配 —— 整块藏起来，不留一个空框
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    row.innerHTML = list.map(p => {
+      const icon = OAUTH_ICON[p.id] || '';
+      const cls = OAUTH_CLASS[p.id] || '';
+      return '<button type="button" class="oauth-btn ' + cls +
+        '" data-oa="' + esc(p.id) + '">' + icon +
+        '<span>' + esc(OAUTH_NAME[p.id] || p.name) + '</span></button>';
+    }).join('');
+    row.querySelectorAll('.oauth-btn').forEach(b => {
+      b.onclick = () => startOAuth(b.dataset.oa);
+    });
+  }
+
+  function startOAuth(provider) {
+    // 直接整页跳走。不能用 fetch —— 跨域跳转拿不到平台页面。
+    location.href = '/api/oauth/' + encodeURIComponent(provider) + '/start';
+  }
+
+  // ---------------- 回调处理
+  //
+  // 服务端 302 回来时 URL 上挂着三种参数之一：
+  //   oauth_token   已绑定，直接登录成功
+  //   oauth_bind    未绑定，要做补充资料
+  //   oauth_error   出错
+  function handleOAuthReturn() {
+    const sp = new URLSearchParams(location.search);
+    const tok = sp.get('oauth_token');
+    const bindTok = sp.get('oauth_bind');
+    const err = sp.get('oauth_error');
+
+    if (!tok && !bindTok && !err) return false;
+
+    // 抹掉地址栏参数。不抹的话刷新一次就重复处理一次，
+    // 而且 token 会留在浏览器历史里。
+    const clean = location.pathname +
+      (location.hash || '');
+    try { history.replaceState(null, '', clean); } catch (e) {}
+
+    if (err) {
+      show('auth');
+      setMsg('authMsg', '第三方登录失败：' + err, true);
+      return true;
+    }
+    if (tok) {
+      // 存下来再拉一次用户信息，走跟密码登录一样的收尾
+      try { localStorage.setItem('xxwz_token', tok); } catch (e) {}
+      state.me = null;
+      (async () => {
+        await loadMe();
+        if (state.me) {
+          toast('登录成功');
+          show('list');
+          try { loadList(); loadStats(); } catch (e) {}
+        } else {
+          show('auth');
+          setMsg('authMsg', '登录信息无效，请重试', true);
+        }
+      })();
+      return true;
+    }
+
+    // 补充资料
+    oauthBindToken = bindTok;
+    oauthProvider = sp.get('oauth_provider') || '';
+    const sug = sp.get('oauth_name') || '';
+    const nameInput = $('bindName');
+    if (nameInput) nameInput.value = sug;
+    const who = $('bindWho');
+    if (who) {
+      who.innerHTML = '通过 <b>' + esc(OAUTH_NAME[oauthProvider] || oauthProvider) +
+        '</b> 授权成功。给自己取个名字吧。';
+    }
+    setMsg('bindMsg', '');
+    show('oauthbind');
+    return true;
+  }
+
+  let oauthBindToken = '';
+  let oauthProvider = '';
+
+  async function doOAuthBind() {
+    const name = ($('bindName').value || '').trim();
+    const pw = $('bindPass').value || '';
+    const pw2 = $('bindPass2').value || '';
+    const handle = ($('bindHandle').value || '').trim();
+
+    if (name.length < 2) {
+      setMsg('bindMsg', '用户名至少 2 位', true); return;
+    }
+    if (pw.length < 6) {
+      setMsg('bindMsg', '密码至少 6 位', true); return;
+    }
+    if (pw !== pw2) {
+      setMsg('bindMsg', '两次输入的密码不一致', true); return;
+    }
+    const btn = $('btnDoBind');
+    if (btn) { btn.disabled = true; btn.textContent = '处理中…'; }
+    try {
+      const r = await api('/api/oauth/bind', {
+        method: 'POST',
+        body: { bindToken: oauthBindToken, name, password: pw, handle },
+      });
+      if (!r.ok) {
+        setMsg('bindMsg', r.error || '注册失败', true);
+        return;
+      }
+      try { localStorage.setItem('xxwz_token', r.token); } catch (e) {}
+      oauthBindToken = '';
+      state.me = r.user || null;
+      toast('注册成功，欢迎');
+      show('list');
+      try { loadList(); loadStats(); } catch (e) {}
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '完成注册'; }
+    }
   }
 
   // ---------------------------------------------------------------- 站点洞察
@@ -7121,6 +7331,8 @@ on('btnOpenGraph', () => openGraph());
 on('btnOpenLearning', () => openLearning());
 on('btnLearningBack', () => show('list'));
 on('btnOpenInsights', () => openInsights());
+on('btnDoBind', () => doOAuthBind());
+on('linkBindCancel', () => { oauthBindToken = ''; show('auth'); });
 on('btnInsBack', () => show('list'));
 on('btnInsRefresh', () => loadInsights());
 on('insRange', () => loadInsights());
@@ -9271,7 +9483,20 @@ async function openShop() {
         return;
       }
     }
+    // 第三方登录回来时 URL 上带着 oauth_* 参数。
+    // 这个判断必须放在 show(...) 之前 —— 否则会先闪一下登录页
+    // 再被 handleOAuthReturn 抢走，观感很差。
+    // 返回值 true 表示「这次打开就是来办 OAuth 的」，后面的常规流程跳过。
+    try {
+      if (handleOAuthReturn()) {
+        loadOAuthProviders();
+        return;
+      }
+    } catch (e) {}
+
     show(state.me ? 'list' : 'auth');
+    // 登录页的第三方按钮。没配 key 的平台由服务端决定不显示。
+    loadOAuthProviders();
 
     const m = /#p=([\w-]+)/.exec(location.hash);
     if (m && state.me) openPost(m[1]);

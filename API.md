@@ -208,6 +208,52 @@ Authorization: Bearer <token>
 
 返回 `{ ok, token, user }`。
 
+### `GET /api/oauth/providers`
+
+哪些第三方平台配置好了。
+
+```json
+{
+  "ok": true,
+  "providers": [{"id": "github", "name": "GitHub"}],
+  "all": [{"id": "github", "name": "GitHub"},
+          {"id": "wechat", "name": "微信"},
+          {"id": "qq", "name": "QQ"}]
+}
+```
+
+`providers` 只含已填 key 的平台 —— 前端按它决定显示哪几个按钮。
+`all` 是全部支持的平台。
+
+### `GET /api/oauth/<provider>/start`
+
+`302` 跳转到平台授权页。`provider` 取 `github` / `wechat` / `qq`。
+
+### `GET /api/oauth/<provider>/callback`
+
+平台回调。三种结局都是 `302`：
+
+| 参数 | 含义 |
+|------|------|
+| `?oauth_token=xxx` | 已绑定，登录成功 |
+| `?oauth_bind=yyy&oauth_provider=github&oauth_name=建议名` | 未绑定，需补充资料 |
+| `?oauth_error=说明` | 失败（state 校验 / 平台拒绝 / 网络错误） |
+
+### `POST /api/oauth/bind`
+
+用挂起的第三方身份建号。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `bindToken` | string | 回调给的 `oauth_bind`，15 分钟有效，只能用一次 |
+| `name` | string | 用户名，走与注册相同的校验 |
+| `password` | string | 至少 6 位 |
+| `handle` | string | 可选，留空自动生成 |
+
+### `POST /api/oauth/unbind`
+
+解绑（需登录）。参数 `provider`。唯一登录方式不允许解绑，返回 400。
+
 ### `POST /api/auth/checkhandle`
 
 检查 handle 是否可用。**可选登录**。

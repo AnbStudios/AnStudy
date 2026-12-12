@@ -25,13 +25,14 @@ xxwz/
 ├── serve.py                HTTP server (routes, SSE, static files)
 ├── db.py                   SQLite data layer
 ├── accounts.py             accounts (JSON storage)
+├── oauth.py                OAuth login (GitHub / WeChat / QQ)
 ├── forum.py                posts / replies
 ├── ai_*.py                 AI features (summary, quiz, tutor, guard)
 ├── attachments.py          attachment parsing
 ├── web_search.py / rag.py  web search / in-site retrieval
 ├── colorlog.py             coloured terminal output
 ├── content_policy.py       content policy
-├── tests/                  44 self-test suites, 2,146 assertions
+├── tests/                  45 self-test suites, 2,247 assertions
 ├── tools/                  dev tools (push, package, cleanup, migrate)
 ├── assets/                 icons
 └── vendor/                 third-party (KaTeX, highlight.js, Mermaid)
@@ -188,7 +189,7 @@ xxwz/
 ├── data/               SQLite database          (git-ignored)
 ├── uploads/            User media               (git-ignored)
 ├── ai_config.json      AI keys                  (git-ignored)
-└── selftest_*.py       44 test suites
+└── selftest_*.py       45 test suites
 ```
 
 ---
@@ -265,7 +266,7 @@ The API key is **never** sent to the browser — the admin panel only receives a
 
 ## Testing
 
-44 test suites, 2,146 checks:
+45 test suites, 2,247 checks:
 
 ```bat
 python selftest.py               :: core
